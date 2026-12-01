@@ -5,7 +5,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from routers import voice
 
-# The frontend (ChatPanel.tsx) calls this exact URL.
+# Legacy transcript-enhancement endpoint kept for the text-based agent path.
 ENHANCE_PATH = "/api/voice/enhance-transcript"
 
 

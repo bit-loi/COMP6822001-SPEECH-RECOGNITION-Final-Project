@@ -1,0 +1,118 @@
+# Trained keyword-recognition artifacts
+
+Classical (non-deep-learning) models and evaluation outputs for AmbatuCode's
+isolated-keyword recogniser. The training script itself is not in this
+repository; `model/feature_config.json` and `model/labels.json` are the
+contracts the artifacts were produced with. No cloud API is used at inference
+time.
+
+## Layout
+
+| Path | Contents |
+| --- | --- |
+| `model/feature_config.json` | Exact feature recipe and normalization statistics |
+| `model/labels.json` | Class order, silence/unknown IDs, decision rule, threshold, operating points |
+| `model/model.onnx` | Deployable SVM (RBF) export; input `features` `[N,273]`, outputs `label` and `variable` |
+| `model/svm.joblib` | Best model: scikit-learn `SVC` (RBF), 273 features |
+| `model/random_forest.joblib` | Random Forest baseline |
+| `model/knn.joblib` | k-NN baseline |
+| `model/gmm_hmm.joblib` | GMM-HMM sequence baseline (needs `hmmlearn` to unpickle) |
+| `model/dtw_templates.npz` | DTW templates `[190,49,39]` plus `labels` |
+| `model/scaler.joblib` | `StandardScaler` for the 273-dim pooled vector |
+| `model/seq_norm.npz` | Per-channel `mu` / `sd` for the sequence models |
+| `testdata/golden_vectors.npz` | Three reference clips: `wav`, `prepped`, `mfcc`, `pooled` for parity tests |
+| `reports/model_comparison.csv` | Accuracy / macro-F1 / latency / size comparison |
+| `reports/per_class_f1.csv` | Per-class F1 for every model |
+| `reports/streaming_eval.csv` | End-to-end streaming metrics at -50 and -40 dBFS |
+| `reports/threshold_operating_points.csv` | Confidence-threshold trade-offs |
+| `reports/speech_commands_profile.html` | ydata-profiling report for the clip dataset |
+
+## Vocabulary
+
+`labels.json` defines 27 classes: the 25 editor command words in alphabetical
+order, then `silence` (id 25) and `unknown` (id 26):
+
+```text
+backward down eight five follow forward four go learn left nine no off on one
+right seven six stop three two up visual yes zero silence unknown
+```
+
+This is a deliberate subset of Speech Commands v2. The ten words with no editor
+action (`bed`, `bird`, `cat`, `dog`, `happy`, `house`, `marvin`, `sheila`,
+`tree`, `wow`) are not part of the trained model. The current Go/Python stub
+still exposes the full 37-class label list, so it is **not** class-compatible
+with these artifacts yet.
+
+## Feature contract
+
+From `model/feature_config.json`:
+
+- 16 kHz mono, 1 s clips (16,000 samples), 98 frames.
+- 25 ms window / 10 ms hop, Hann (periodic), `center=false`, 400-point FFT.
+- 40 mel filters, 0-8,000 Hz, Slaney norm, power 2, `10*log10(max(S, 1e-10))`.
+- 13 MFCCs (DCT-II, ortho), per-utterance cepstral mean normalization.
+- Delta + delta-delta (librosa, width 9, Savitzky-Golay).
+- Pooling: `concat[mean, std, mean of 5 temporal segments]` over 39 channels =
+  **273 floats**.
+
+`model/model.onnx` already includes the `StandardScaler`, so feed the 273-dim
+pooled vector directly.
+
+### Decision rule
+
+`labels.json` is explicit: take the argmax of the model's **score** output
+(`variable`, output #2), not the ONNX `label` output. Confidence is
+`softmax(scores * 0.6309573444801936)` because the scores are not probabilities.
+The configured threshold is **0.525**, selected from the operating-point table
+for a 5% false-trigger target (realized 2.9% on validation). The four operating
+points are in `labels.json` and `reports/threshold_operating_points.csv`.
+
+## Model comparison
+
+From `reports/model_comparison.csv`. Validation macro-F1 is the selection
+metric; accuracy/F1 columns are on the held-out test split.
+
+| Model | Input | Val macro F1 | Test acc | Test macro F1 | Inference ms | E2E ms |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| SVM (RBF) | pool | **0.7818** | **0.7662** | **0.7616** | 16.7 | 23.2 |
+| Random Forest | pool | 0.7468 | 0.7264 | 0.7154 | 5.1 | 11.6 |
+| k-NN | pool | 0.7077 | 0.6979 | 0.6803 | 23.6 | 30.1 |
+| GMM-HMM | seq | 0.6737 | 0.6437 | 0.6571 | 57.7 | 64.2 |
+| DTW templates | seq | 0.1731 | 0.1530 | 0.1571 | 8.1 | 14.7 |
+| Majority class | pool | 0.0031 | 0.0430 | 0.0031 | 0.04 | 6.6 |
+
+**Recommended model:** SVM (RBF) in `model/svm.joblib` / `model/model.onnx`.
+It has the best validation and test macro-F1, at the cost of about 43 MB and
+17 ms of model inference. Random Forest is the faster alternative (about 5 ms)
+with a small accuracy drop.
+
+Streaming evaluation (`reports/streaming_eval.csv`) shows that end-to-end
+command firing is much more conservative than clip-level top-1 accuracy: at
+-50 dBFS the correct command is top-1 in 73.3% of clips, but only 3.3% pass the
+full firing path. Treat those numbers as a tuning baseline, not a deployment
+guarantee.
+
+## Compatibility with the current Go engine
+
+The Go voice engine is still on the legacy 78-dim / 37-class contract and uses
+`StubClassifier`. These artifacts are **not wired in yet**. The differences:
+
+| Aspect | Current Go / stub | Artifacts in this folder |
+| --- | --- | --- |
+| MFCC | python_speech_features: Hamming, 26 mel, 512 FFT, `appendEnergy` | librosa: Hann, 40 mel, 400 FFT, Slaney, CMN |
+| Delta | `psf.delta(..., 2)` | librosa delta, width 9 |
+| Pooling | mean + std over 39 channels = 78 | mean + std + 5 segment means = 273 |
+| Classes | 37 (35 keywords + silence + unknown) | 27 (25 commands + silence + unknown) |
+| Classifier | deterministic stub | SVM (RBF) |
+| Threshold | 0.75 | 0.525, `softmax(score * scale)` |
+
+To integrate, update the Go front end (or run inference in Python) to match
+`feature_config.json`, switch the label list to `labels.json`, and validate
+against `testdata/golden_vectors.npz` before enabling the model. The ONNX graph
+already includes the scaler; an ONNX Runtime Go binding or a Python sidecar are
+both viable.
+
+## Git LFS
+
+The `.joblib`, `.onnx`, and `.npz` files are tracked with Git LFS through the
+repository root `.gitattributes`. Run `git lfs install` once after cloning.

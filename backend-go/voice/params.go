@@ -4,8 +4,9 @@
 //
 // params.go is the ONE place where every tunable of that pipeline lives. The
 // feature-extraction constants must match whatever produces the training
-// features on the Python side; see MIGRATION_NOTES.md for the exact
-// python_speech_features call that reproduces them.
+// features on the Python side; see docs/MIGRATION_NOTES.md for the exact
+// python_speech_features call that reproduces them. The trained artifacts in
+// ml/ use a newer librosa/273-dim contract instead (see ml/README.md).
 package voice
 
 // ---------------------------------------------------------------------------
@@ -167,8 +168,8 @@ const (
 
 	// FeatureDim is the length of the pooled utterance vector handed to the
 	// classifier: the mean of every channel followed by the standard deviation
-	// (ddof = 0) of every channel. This is exactly pool_features() in the repo's
-	// models.py, so the existing scikit-learn models consume it unchanged.
+	// (ddof = 0) of every channel. This matches the legacy pool_features()
+	// contract; the newer artifacts in ml/ use a 273-dim pool instead.
 	FeatureDim = 2 * NumFeatureChannels
 )
 
@@ -183,8 +184,8 @@ const (
 
 // labels are the 37 classes of Google Speech Commands v2 (35 keywords plus
 // "silence" and "unknown"), in alphabetical order. That is the class order
-// sorted(np.unique(y)) gives in models.py, hence the output order of a model
-// trained that way. It must match SPEECH_COMMANDS_LABELS in
+// sorted(np.unique(y)) gives in the legacy training script, hence the output
+// order of a model trained that way. It must match SPEECH_COMMANDS_LABELS in
 // backend-python/services/classifier.py and the classes in command_map.json.
 var labels = [...]string{
 	"backward", "bed", "bird", "cat", "dog", "down", "eight", "five", "follow",

@@ -1,0 +1,6 @@
+# Trained model binaries are stored with Git LFS. Run `git lfs install`
+# once per clone before adding or checking out these files.
+ml/model/*.joblib filter=lfs diff=lfs merge=lfs -text
+ml/model/*.onnx filter=lfs diff=lfs merge=lfs -text
+ml/model/*.npz filter=lfs diff=lfs merge=lfs -text
+ml/testdata/*.npz filter=lfs diff=lfs merge=lfs -text

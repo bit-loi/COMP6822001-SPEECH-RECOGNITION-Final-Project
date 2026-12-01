@@ -1,5 +1,10 @@
 # AmbatuCode migration notes
 
+> **Historical note (2026-12-02).** This log documents the 78-dim / 37-class
+> pipeline built during the migration. Newer trained artifacts live in `ml/`
+> and use a 273-dim / 27-class contract; see `ml/README.md`. The Go engine has
+> not been switched over yet.
+
 Running log for the Neuravity -> AmbatuCode rename and the replacement of the
 Gemini/ffmpeg speech-to-text path with a classical, local keyword-recognition
 pipeline (Google Speech Commands v2: 35 keywords + `silence` + `unknown` = 37

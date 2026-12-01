@@ -1,0 +1,67 @@
+{
+  "classes": [
+    "backward",
+    "down",
+    "eight",
+    "five",
+    "follow",
+    "forward",
+    "four",
+    "go",
+    "learn",
+    "left",
+    "nine",
+    "no",
+    "off",
+    "on",
+    "one",
+    "right",
+    "seven",
+    "six",
+    "stop",
+    "three",
+    "two",
+    "up",
+    "visual",
+    "yes",
+    "zero",
+    "silence",
+    "unknown"
+  ],
+  "silence_id": 25,
+  "unknown_id": 26,
+  "confidence_threshold": 0.525,
+  "score_scale": 0.6309573444801936,
+  "scores_are_probabilities": false,
+  "decision_rule": "label = argmax(scores) of the model's score vector (ONNX output #2), NOT the ONNX label output; confidence = softmax(scores * score_scale), or the scores themselves when scores_are_probabilities",
+  "operating_points": [
+    {
+      "target_false_trigger (val)": 0.01,
+      "threshold": 0.575,
+      "command_recall": 0.0117,
+      "wrong_command": 0.0081,
+      "false_trigger": 0.0083
+    },
+    {
+      "target_false_trigger (val)": 0.02,
+      "threshold": 0.55,
+      "command_recall": 0.0273,
+      "wrong_command": 0.0154,
+      "false_trigger": 0.0139
+    },
+    {
+      "target_false_trigger (val)": 0.05,
+      "threshold": 0.525,
+      "command_recall": 0.0685,
+      "wrong_command": 0.0314,
+      "false_trigger": 0.0292
+    },
+    {
+      "target_false_trigger (val)": 0.1,
+      "threshold": 0.5,
+      "command_recall": 0.1634,
+      "wrong_command": 0.0558,
+      "false_trigger": 0.0653
+    }
+  ]
+}

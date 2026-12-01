@@ -40,7 +40,7 @@ func NewFeatureExtractor() *FeatureExtractor {
 // ExtractSequence returns the raw (frames x 39) feature matrix in
 // [c0..c12, d0..d12, dd0..dd12] channel order. Like the Python pipeline it may
 // contain NaN or infinities (e.g. a digitally silent frame); Pool applies the
-// same nan_to_num step as models.py.
+// same nan_to_num step as the legacy training script.
 func (e *FeatureExtractor) ExtractSequence(samples []float32) [][]float64 {
 	signal := make([]float64, len(samples))
 	for i, s := range samples {
@@ -73,7 +73,7 @@ func (e *FeatureExtractor) ExtractSequence(samples []float32) [][]float64 {
 
 // ExtractFeatures returns the pooled feature vector: the mean of each of the 39
 // channels followed by its standard deviation (ddof = 0). This is exactly
-// pool_features() in models.py and the input the classifier contract expects.
+// the legacy pool_features() contract and the input the classifier expects.
 func (e *FeatureExtractor) ExtractFeatures(samples []float32) []float32 {
 	return poolFeatures(e.ExtractSequence(samples))
 }
@@ -231,7 +231,7 @@ func deltas(features [][]float64, n int) [][]float64 {
 
 // poolFeatures computes mean and standard deviation per channel, converting
 // non-finite values to zero first (nan_to_num with nan/posinf/neginf = 0), and
-// returns float32 like models.py.
+// returns float32 like the legacy training script.
 func poolFeatures(sequence [][]float64) []float32 {
 	if len(sequence) == 0 {
 		out := make([]float32, FeatureDim)
