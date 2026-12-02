@@ -10,3 +10,15 @@ requests
 pydantic-settings
 mcp
 gitpython
+
+# Classical keyword-recognition models in ml/ (no deep learning, no cloud API).
+# Keep the numerical stack aligned with the trained artifacts and golden tests.
+numpy==2.2.6
+scipy==1.15.2
+scikit-learn==1.6.1
+joblib==1.4.2
+librosa==1.0.1
+soundfile>=0.12,<2
+onnxruntime>=1.17,<2
+hmmlearn==0.3.3
+numba==0.61.2

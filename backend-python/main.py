@@ -5,7 +5,7 @@ load_dotenv()
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from routers import voice, agent, projects
+from routers import voice, agent, projects, models
 from dependencies.auth import verify_user
 from fastapi import Depends
 app = FastAPI(
@@ -27,13 +27,17 @@ app.add_middleware(
 app.include_router(voice.router, dependencies=[Depends(verify_user)])
 app.include_router(agent.router, dependencies=[Depends(verify_user)])
 app.include_router(projects.router)
+# The model catalog is public: it contains no user data and is also called by
+# the browser before the demo auth layer runs.
+app.include_router(models.router)
 
 @app.get("/")
 async def root():
     return {
         "message": "AmbatuCode API",
-        "features": ["voice-to-code", "ai-agent-with-memory"],
-        "gemini_model": "gemini-2.0-flash-exp"
+        "features": ["voice-to-code", "ai-agent-with-memory", "classical-keyword-models"],
+        "models_api": "/api/models",
+        "models_ws": "/api/voice/stream"
     }
 
 @app.get("/health")

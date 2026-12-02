@@ -1,21 +1,30 @@
 'use client';
 
-import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Loader2, Mic, Square, Wifi, WifiOff } from 'lucide-react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  AlertTriangle,
+  Cpu,
+  Loader2,
+  Mic,
+  RefreshCw,
+  Square,
+  Upload,
+  Wifi,
+  WifiOff,
+} from 'lucide-react';
 
-export interface VoiceAction {
-  action: string;
-  params?: Record<string, unknown>;
-}
+import {
+  FALLBACK_MODELS,
+  MODEL_WS_URL,
+  STUB_MODEL,
+  fetchVoiceModels,
+  predictWav,
+  type VoiceAction,
+  type VoiceModelInfo,
+  type VoiceResult,
+} from '@/lib/voiceModels';
 
-interface VoiceResult {
-  label: string;
-  confidence: number;
-  top_k?: { label: string; confidence: number }[];
-  inference_ms?: number;
-  reason?: string;
-  action?: VoiceAction | null;
-}
+export type { VoiceAction } from '@/lib/voiceModels';
 
 interface VoicePanelProps {
   onAction: (action: VoiceAction | null) => void;
@@ -23,8 +32,18 @@ interface VoicePanelProps {
 
 type ConnectionState = 'connecting' | 'online' | 'offline';
 type CaptureState = 'idle' | 'listening' | 'processing';
+type CatalogState = 'checking' | 'online' | 'offline';
+type ResultSource = 'live' | 'file';
 
-const VOICE_WS_URL = process.env.NEXT_PUBLIC_VOICE_WS_URL ?? 'ws://127.0.0.1:3002/ws/voice';
+interface ReadyInfo {
+  model?: string;
+  classifier?: string;
+  feature_dim?: number;
+  confidence_threshold?: number;
+}
+
+const GO_VOICE_WS_URL =
+  process.env.NEXT_PUBLIC_VOICE_WS_URL ?? 'ws://127.0.0.1:3002/ws/voice';
 const TARGET_SAMPLE_RATE = 16000;
 
 function resampleTo16k(input: Float32Array, inputRate: number): Float32Array {
@@ -66,11 +85,45 @@ function floatToPcm16(samples: Float32Array): ArrayBuffer {
   return buffer;
 }
 
+function percent(value: number | undefined): string {
+  if (value === undefined || Number.isNaN(value)) return '—';
+  return `${(value * 100).toFixed(1)}%`;
+}
+
+function metric(value: number | undefined, digits = 1, suffix = ''): string {
+  if (value === undefined || Number.isNaN(value)) return '—';
+  return `${value.toFixed(digits)}${suffix}`;
+}
+
+function reasonLabel(result: VoiceResult): string {
+  switch (result.reason) {
+    case 'mapped':
+      return 'Action mapped';
+    case 'below_threshold':
+      return `Below ${percent(result.threshold ?? 0.525)} threshold`;
+    case 'no_action_word':
+      return 'Recognised, but this word has no editor action';
+    case 'unknown_label':
+      return 'Label is not in the command map';
+    default:
+      return result.reason ?? '';
+  }
+}
+
 export const VoicePanel: React.FC<VoicePanelProps> = ({ onAction }) => {
+  const [models, setModels] = useState<VoiceModelInfo[]>(FALLBACK_MODELS);
+  const [selectedModelId, setSelectedModelId] = useState('stub');
+  const [catalogState, setCatalogState] = useState<CatalogState>('checking');
   const [connection, setConnection] = useState<ConnectionState>('connecting');
   const [captureState, setCaptureState] = useState<CaptureState>('idle');
   const [error, setError] = useState<string | null>(null);
-  const [lastResult, setLastResult] = useState<VoiceResult | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [readyInfo, setReadyInfo] = useState<ReadyInfo | null>(null);
+  const [result, setResult] = useState<{ data: VoiceResult; source: ResultSource } | null>(
+    null
+  );
+  const [fileBusy, setFileBusy] = useState(false);
+  const [fileError, setFileError] = useState<string | null>(null);
 
   const socketRef = useRef<WebSocket | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
@@ -79,10 +132,15 @@ export const VoicePanel: React.FC<VoicePanelProps> = ({ onAction }) => {
   const processorRef = useRef<ScriptProcessorNode | null>(null);
   const recordingRef = useRef(false);
   const onActionRef = useRef(onAction);
+  const catalogInitializedRef = useRef(false);
 
   useEffect(() => {
     onActionRef.current = onAction;
   }, [onAction]);
+
+  const allModels = useMemo(() => [STUB_MODEL, ...models], [models]);
+  const activeModel = allModels.find((model) => model.id === selectedModelId) ?? STUB_MODEL;
+  const isStub = selectedModelId === 'stub';
 
   const releaseAudio = useCallback(() => {
     recordingRef.current = false;
@@ -100,15 +158,50 @@ export const VoicePanel: React.FC<VoicePanelProps> = ({ onAction }) => {
     }
   }, []);
 
+  const refreshCatalog = useCallback(async () => {
+    setCatalogState('checking');
+    try {
+      const catalog = await fetchVoiceModels();
+      setModels(catalog);
+      setCatalogState('online');
+      if (!catalogInitializedRef.current) {
+        catalogInitializedRef.current = true;
+        const recommended =
+          catalog.find((model) => model.recommended && model.available) ??
+          catalog.find((model) => model.available);
+        if (recommended) setSelectedModelId(recommended.id);
+      }
+    } catch {
+      catalogInitializedRef.current = true;
+      setCatalogState('offline');
+    }
+  }, []);
+
+  useEffect(() => {
+    void refreshCatalog();
+  }, [refreshCatalog]);
+
   useEffect(() => {
     let disposed = false;
     let reconnectTimer: ReturnType<typeof setTimeout> | undefined;
+    const modelId = selectedModelId;
+    const wsUrl =
+      modelId === 'stub'
+        ? GO_VOICE_WS_URL
+        : `${MODEL_WS_URL}?model=${encodeURIComponent(modelId)}`;
+
+    setConnection('connecting');
+    setError(null);
+    setNotice(null);
+    setReadyInfo(null);
+    setResult(null);
+    setFileError(null);
 
     const connect = () => {
       if (disposed) return;
 
       setConnection('connecting');
-      const socket = new WebSocket(VOICE_WS_URL);
+      const socket = new WebSocket(wsUrl);
       socketRef.current = socket;
 
       socket.onopen = () => {
@@ -124,14 +217,31 @@ export const VoicePanel: React.FC<VoicePanelProps> = ({ onAction }) => {
           const data = JSON.parse(String(event.data)) as {
             type?: string;
             message?: string;
+            model?: string;
+            classifier?: string;
+            feature_dim?: number;
+            confidence_threshold?: number;
           } & VoiceResult;
 
           if (data.type === 'ready') {
             setConnection('online');
+            setReadyInfo({
+              model: data.model,
+              classifier: data.classifier,
+              feature_dim: data.feature_dim,
+              confidence_threshold: data.confidence_threshold,
+            });
             return;
           }
 
           if (data.type === 'speech_start') {
+            setNotice(null);
+            return;
+          }
+
+          if (data.type === 'no_speech') {
+            setNotice(data.message ?? 'No speech detected. Try again.');
+            setCaptureState('idle');
             return;
           }
 
@@ -142,10 +252,10 @@ export const VoicePanel: React.FC<VoicePanelProps> = ({ onAction }) => {
           }
 
           if (data.type === 'result') {
-            const result = data as VoiceResult;
-            setLastResult(result);
+            setResult({ data, source: 'live' });
+            setNotice(null);
             setCaptureState(recordingRef.current ? 'listening' : 'idle');
-            onActionRef.current(result.action ?? null);
+            onActionRef.current(data.action ?? null);
           }
         } catch {
           setError('Received an invalid message from the voice engine.');
@@ -175,18 +285,23 @@ export const VoicePanel: React.FC<VoicePanelProps> = ({ onAction }) => {
       socketRef.current?.close();
       socketRef.current = null;
     };
-  }, [releaseAudio]);
+  }, [selectedModelId, releaseAudio]);
 
   const startListening = async () => {
     const socket = socketRef.current;
     if (!socket || socket.readyState !== WebSocket.OPEN) {
-      setError('Voice engine is offline. Start backend-go on port 3002.');
+      setError(
+        isStub
+          ? 'Go voice engine is offline. Start backend-go on port 3002.'
+          : 'Model server is offline. Start backend-python on port 8000.'
+      );
       return;
     }
 
     try {
       setError(null);
-      setLastResult(null);
+      setNotice(null);
+      setResult(null);
 
       const stream = await navigator.mediaDevices.getUserMedia({
         audio: {
@@ -262,7 +377,31 @@ export const VoicePanel: React.FC<VoicePanelProps> = ({ onAction }) => {
     }
   };
 
-  const ConnectionIcon = connection === 'online' ? Wifi : connection === 'connecting' ? Loader2 : WifiOff;
+  const handleFile = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file) return;
+
+    if (isStub) {
+      setFileError('Choose a trained model to test a WAV file.');
+      return;
+    }
+
+    setFileBusy(true);
+    setFileError(null);
+    setNotice(null);
+    try {
+      const data = await predictWav(selectedModelId, file);
+      setResult({ data, source: 'file' });
+    } catch (err) {
+      setFileError(err instanceof Error ? err.message : 'Prediction failed.');
+    } finally {
+      setFileBusy(false);
+    }
+  };
+
+  const ConnectionIcon =
+    connection === 'online' ? Wifi : connection === 'connecting' ? Loader2 : WifiOff;
   const connectionLabel =
     connection === 'online'
       ? 'Engine connected'
@@ -276,19 +415,28 @@ export const VoicePanel: React.FC<VoicePanelProps> = ({ onAction }) => {
       : captureState === 'processing'
         ? 'Recognizing…'
         : connection === 'online'
-          ? 'Tap the mic and say a command'
+          ? isStub
+            ? 'Tap the mic and say a command'
+            : 'Tap the mic and say a command — the selected model will classify it'
           : connection === 'connecting'
-            ? 'Connecting to the voice engine…'
-            : 'Start backend-go on port 3002, then tap the mic';
+            ? isStub
+              ? 'Connecting to the Go engine…'
+              : 'Connecting to the model server…'
+            : isStub
+              ? 'Start backend-go on port 3002, then tap the mic'
+              : 'Start backend-python on port 8000, then tap the mic';
 
   const micDisabled = connection !== 'online' || captureState === 'processing';
+  const metrics = activeModel.metrics;
 
   return (
-    <aside className="w-80 flex-shrink-0 flex flex-col border-l border-gray-200 dark:border-zinc-800 bg-white dark:bg-[#1e1e1e]">
+    <aside className="w-[360px] flex-shrink-0 flex flex-col border-l border-gray-200 dark:border-zinc-800 bg-white dark:bg-[#1e1e1e]">
       <div className="px-4 py-3 border-b border-gray-200 dark:border-zinc-800 flex items-center justify-between">
         <div>
-          <h2 className="text-sm font-semibold text-gray-900 dark:text-white">Voice Control</h2>
-          <p className="text-[11px] text-gray-500 dark:text-gray-400">On-device keyword recognition</p>
+          <h2 className="text-sm font-semibold text-gray-900 dark:text-white">Voice Models</h2>
+          <p className="text-[11px] text-gray-500 dark:text-gray-400">
+            Classical speech recognition
+          </p>
         </div>
         <span
           className="flex items-center gap-1.5 text-[10px] font-medium text-gray-500 dark:text-gray-400"
@@ -307,58 +455,279 @@ export const VoicePanel: React.FC<VoicePanelProps> = ({ onAction }) => {
         </span>
       </div>
 
-      <div className="flex-1 flex flex-col items-center justify-center gap-5 px-6 py-8">
-        <button
-          type="button"
-          onClick={toggleMic}
-          disabled={micDisabled}
-          aria-label={captureState === 'listening' ? 'Stop recording' : 'Start recording'}
-          aria-pressed={captureState === 'listening'}
-          className={`w-24 h-24 rounded-full flex items-center justify-center transition-all shadow-lg ${
-            captureState === 'listening'
-              ? 'bg-red-600 hover:bg-red-500 text-white ring-4 ring-red-500/30'
-              : captureState === 'processing'
-                ? 'bg-purple-600 text-white cursor-wait'
-                : 'bg-purple-600 hover:bg-purple-500 text-white disabled:bg-gray-300 disabled:text-gray-500 dark:disabled:bg-zinc-800 dark:disabled:text-zinc-600 disabled:shadow-none'
-          }`}
-        >
-          {captureState === 'listening' ? (
-            <Square className="w-8 h-8 fill-current" />
-          ) : captureState === 'processing' ? (
-            <Loader2 className="w-8 h-8 animate-spin" />
-          ) : (
-            <Mic className="w-8 h-8" />
+      <div className="flex-1 overflow-y-auto">
+        <section className="px-4 py-3 border-b border-gray-200 dark:border-zinc-800 space-y-2">
+          <div className="flex items-center justify-between">
+            <label
+              htmlFor="voice-model-select"
+              className="text-[10px] font-semibold uppercase tracking-wide text-gray-400 dark:text-gray-500"
+            >
+              Recognition model
+            </label>
+            <span className="text-[10px] text-gray-400 dark:text-gray-500">
+              {catalogState === 'online'
+                ? `${models.length} trained`
+                : catalogState === 'checking'
+                  ? 'Checking…'
+                  : 'Catalog offline'}
+            </span>
+          </div>
+
+          <select
+            id="voice-model-select"
+            value={selectedModelId}
+            onChange={(event) => setSelectedModelId(event.target.value)}
+            className="w-full rounded-md border border-gray-200 dark:border-zinc-700 bg-gray-50 dark:bg-zinc-900 px-2.5 py-2 text-xs text-gray-800 dark:text-gray-100 outline-none focus:border-purple-500"
+          >
+            <optgroup label="Trained classical models">
+              {models.map((model) => (
+                <option key={model.id} value={model.id} disabled={!model.available}>
+                  {model.name}
+                  {model.recommended ? ' ★' : ''}
+                  {model.experimental ? ' (experimental)' : ''}
+                </option>
+              ))}
+            </optgroup>
+            <optgroup label="Demo">
+              <option value="stub">Stub demo (Go)</option>
+            </optgroup>
+          </select>
+
+          <div className="rounded-lg border border-gray-200 dark:border-zinc-800 bg-gray-50 dark:bg-zinc-900/60 p-3">
+            <div className="flex items-start justify-between gap-2">
+              <div>
+                <div className="flex items-center gap-1.5">
+                  <Cpu className="w-3.5 h-3.5 text-purple-500" />
+                  <p className="text-xs font-semibold text-gray-900 dark:text-white">
+                    {readyInfo?.classifier ?? activeModel.name}
+                  </p>
+                </div>
+                <p className="mt-1 text-[10px] leading-relaxed text-gray-500 dark:text-gray-400">
+                  {activeModel.description}
+                </p>
+              </div>
+              <div className="flex flex-shrink-0 gap-1">
+                {activeModel.recommended && (
+                  <span className="rounded-full bg-purple-100 dark:bg-purple-900/40 px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-wide text-purple-700 dark:text-purple-300">
+                    Best
+                  </span>
+                )}
+                {activeModel.experimental && (
+                  <span className="rounded-full bg-amber-100 dark:bg-amber-900/40 px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-wide text-amber-700 dark:text-amber-300">
+                    Experimental
+                  </span>
+                )}
+              </div>
+            </div>
+
+            {!isStub && (
+              <div className="mt-2 grid grid-cols-2 gap-x-3 gap-y-1 border-t border-gray-200 dark:border-zinc-800 pt-2 text-[10px]">
+                <div className="flex justify-between gap-1">
+                  <span className="text-gray-500 dark:text-gray-400">Test acc</span>
+                  <span className="font-medium text-gray-800 dark:text-gray-200">
+                    {percent(metrics.test_accuracy)}
+                  </span>
+                </div>
+                <div className="flex justify-between gap-1">
+                  <span className="text-gray-500 dark:text-gray-400">Macro F1</span>
+                  <span className="font-medium text-gray-800 dark:text-gray-200">
+                    {percent(metrics.test_macro_f1)}
+                  </span>
+                </div>
+                <div className="flex justify-between gap-1">
+                  <span className="text-gray-500 dark:text-gray-400">Inference</span>
+                  <span className="font-medium text-gray-800 dark:text-gray-200">
+                    {metric(metrics.inference_ms, 1, ' ms')}
+                  </span>
+                </div>
+                <div className="flex justify-between gap-1">
+                  <span className="text-gray-500 dark:text-gray-400">Size</span>
+                  <span className="font-medium text-gray-800 dark:text-gray-200">
+                    {metric(metrics.size_mb, 1, ' MB')}
+                  </span>
+                </div>
+              </div>
+            )}
+
+            <div className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-[9px] text-gray-400 dark:text-gray-500">
+              <span>{activeModel.feature_dim}-dim input</span>
+              <span>{activeModel.labels} classes</span>
+              <span>threshold {percent(activeModel.threshold)}</span>
+            </div>
+          </div>
+
+          {catalogState === 'offline' && (
+            <div className="rounded-md border border-amber-200 dark:border-amber-900/60 bg-amber-50 dark:bg-amber-950/30 p-2.5 text-[10px] text-amber-800 dark:text-amber-200">
+              <div className="flex items-start gap-1.5">
+                <AlertTriangle className="mt-0.5 w-3.5 h-3.5 flex-shrink-0" />
+                <div className="space-y-1">
+                  <p className="font-medium">Model catalog is offline.</p>
+                  <p className="text-amber-700 dark:text-amber-300">
+                    Start{' '}
+                    <code className="rounded bg-amber-100 dark:bg-amber-900/50 px-1">
+                      backend-python
+                    </code>{' '}
+                    on port 8000 to enable the trained models. The Go stub still works.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => void refreshCatalog()}
+                    className="mt-1 inline-flex items-center gap-1 rounded border border-amber-300 dark:border-amber-800 px-1.5 py-0.5 font-medium hover:bg-amber-100 dark:hover:bg-amber-900/40"
+                  >
+                    <RefreshCw className="w-3 h-3" />
+                    Retry
+                  </button>
+                </div>
+              </div>
+            </div>
           )}
-        </button>
+        </section>
 
-        <p className="text-xs text-center text-gray-600 dark:text-gray-400">{statusText}</p>
+        <section className="px-6 py-5 flex flex-col items-center gap-3 border-b border-gray-200 dark:border-zinc-800">
+          <button
+            type="button"
+            onClick={toggleMic}
+            disabled={micDisabled}
+            aria-label={captureState === 'listening' ? 'Stop recording' : 'Start recording'}
+            aria-pressed={captureState === 'listening'}
+            className={`w-24 h-24 rounded-full flex items-center justify-center transition-all shadow-lg ${
+              captureState === 'listening'
+                ? 'bg-red-600 hover:bg-red-500 text-white ring-4 ring-red-500/30'
+                : captureState === 'processing'
+                  ? 'bg-purple-600 text-white cursor-wait'
+                  : 'bg-purple-600 hover:bg-purple-500 text-white disabled:bg-gray-300 disabled:text-gray-500 dark:disabled:bg-zinc-800 dark:disabled:text-zinc-600 disabled:shadow-none'
+            }`}
+          >
+            {captureState === 'listening' ? (
+              <Square className="w-8 h-8 fill-current" />
+            ) : captureState === 'processing' ? (
+              <Loader2 className="w-8 h-8 animate-spin" />
+            ) : (
+              <Mic className="w-8 h-8" />
+            )}
+          </button>
 
-        {error && (
-          <p className="text-[11px] text-center text-red-500 dark:text-red-400" role="alert">
-            {error}
-          </p>
-        )}
+          <p className="text-xs text-center text-gray-600 dark:text-gray-400">{statusText}</p>
 
-        {lastResult && (
-          <div className="w-full rounded-lg border border-gray-200 dark:border-zinc-800 bg-gray-50 dark:bg-zinc-900/60 p-3">
-            <div className="flex items-baseline justify-between gap-2">
-              <span className="text-base font-semibold text-gray-900 dark:text-white">
-                {lastResult.label}
+          {error && (
+            <p className="text-[11px] text-center text-red-500 dark:text-red-400" role="alert">
+              {error}
+            </p>
+          )}
+
+          {notice && !error && (
+            <p className="text-[11px] text-center text-amber-600 dark:text-amber-400">
+              {notice}
+            </p>
+          )}
+        </section>
+
+        {result && (
+          <section className="px-4 py-3 border-b border-gray-200 dark:border-zinc-800">
+            <div className="flex items-center justify-between">
+              <span className="text-[10px] font-semibold uppercase tracking-wide text-gray-400 dark:text-gray-500">
+                {result.source === 'file' ? 'File result' : 'Live result'}
               </span>
-              <span className="text-[11px] text-gray-500 dark:text-gray-400">
-                {(lastResult.confidence * 100).toFixed(1)}%
+              <span className="text-[9px] text-gray-400 dark:text-gray-500">
+                {result.data.classifier ?? activeModel.name}
               </span>
             </div>
-            {lastResult.action?.action && (
-              <p className="mt-1 text-[11px] text-purple-600 dark:text-purple-400">
-                {lastResult.action.action}
+
+            <div className="mt-1 flex items-baseline justify-between gap-2">
+              <span className="text-2xl font-semibold text-gray-900 dark:text-white">
+                {result.data.label}
+              </span>
+              <span className="text-sm font-medium text-gray-500 dark:text-gray-400">
+                {percent(result.data.confidence)}
+              </span>
+            </div>
+
+            {result.data.action?.action && (
+              <p className="mt-1 text-[11px] font-medium text-purple-600 dark:text-purple-400">
+                → {result.data.action.action}
               </p>
             )}
-            {lastResult.reason && (
-              <p className="mt-0.5 text-[10px] text-gray-400 dark:text-gray-500">{lastResult.reason}</p>
+            {result.data.reason && (
+              <p className="mt-0.5 text-[10px] text-gray-400 dark:text-gray-500">
+                {reasonLabel(result.data)}
+              </p>
             )}
-          </div>
+
+            {result.data.top_k && result.data.top_k.length > 0 && (
+              <div className="mt-3 space-y-1.5">
+                {result.data.top_k.slice(0, 5).map((entry, index) => (
+                  <div key={`${entry.label}-${index}`}>
+                    <div className="flex items-center justify-between text-[10px]">
+                      <span className="text-gray-600 dark:text-gray-300">{entry.label}</span>
+                      <span className="text-gray-400 dark:text-gray-500">
+                        {percent(entry.confidence)}
+                      </span>
+                    </div>
+                    <div className="mt-0.5 h-1 overflow-hidden rounded bg-gray-200 dark:bg-zinc-800">
+                      <div
+                        className={`h-full rounded ${
+                          index === 0 ? 'bg-purple-500' : 'bg-gray-400 dark:bg-zinc-600'
+                        }`}
+                        style={{ width: `${Math.max(2, entry.confidence * 100)}%` }}
+                      />
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {(result.data.feature_ms !== undefined || result.data.inference_ms !== undefined) && (
+              <div className="mt-2 flex flex-wrap gap-x-2 gap-y-0.5 text-[9px] text-gray-400 dark:text-gray-500">
+                {result.data.feature_ms !== undefined && (
+                  <span>{metric(result.data.feature_ms, 1, ' ms')} features</span>
+                )}
+                {result.data.inference_ms !== undefined && (
+                  <span>{metric(result.data.inference_ms, 1, ' ms')} model</span>
+                )}
+                {result.data.e2e_ms !== undefined && (
+                  <span>{metric(result.data.e2e_ms, 1, ' ms')} total</span>
+                )}
+              </div>
+            )}
+          </section>
         )}
+
+        <section className="px-4 py-3 border-b border-gray-200 dark:border-zinc-800">
+          <div className="flex items-center justify-between gap-2">
+            <div>
+              <p className="text-xs font-medium text-gray-800 dark:text-gray-200">
+                Test a WAV clip
+              </p>
+              <p className="text-[10px] text-gray-500 dark:text-gray-400">
+                Upload a 1 s command and run the selected model.
+              </p>
+            </div>
+            <label
+              className={`inline-flex items-center gap-1.5 rounded-md border px-2 py-1.5 text-[10px] font-medium ${
+                isStub || fileBusy
+                  ? 'cursor-not-allowed border-gray-200 text-gray-400 dark:border-zinc-800 dark:text-gray-600'
+                  : 'cursor-pointer border-gray-300 text-gray-600 hover:bg-gray-50 dark:border-zinc-700 dark:text-gray-300 dark:hover:bg-zinc-800'
+              }`}
+            >
+              {fileBusy ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <Upload className="w-3.5 h-3.5" />
+              )}
+              Upload
+              <input
+                type="file"
+                accept="audio/*,.wav,.flac,.ogg"
+                className="hidden"
+                onChange={(event) => void handleFile(event)}
+                disabled={isStub || fileBusy}
+              />
+            </label>
+          </div>
+          {fileError && (
+            <p className="mt-2 text-[10px] text-red-500 dark:text-red-400">{fileError}</p>
+          )}
+        </section>
       </div>
 
       <div className="px-4 py-3 border-t border-gray-200 dark:border-zinc-800">

@@ -92,25 +92,24 @@ command firing is much more conservative than clip-level top-1 accuracy: at
 full firing path. Treat those numbers as a tuning baseline, not a deployment
 guarantee.
 
-## Compatibility with the current Go engine
+## Runtime integration
 
-The Go voice engine is still on the legacy 78-dim / 37-class contract and uses
-`StubClassifier`. These artifacts are **not wired in yet**. The differences:
+The Python backend exposes these artifacts through
+`ws://127.0.0.1:8000/api/voice/stream` (`/ws/models/live` is an alias); the Voice Models panel lets the user
+select SVM, Random Forest, k-NN, GMM-HMM, or DTW. Models load on demand. The
+feature pipeline in `backend-python/services/features.py` follows
+`feature_config.json`, and `backend-python/tests/test_model_features.py`
+verifies all three clips in `testdata/golden_vectors.npz`. The catalog and
+one-shot prediction endpoints are `GET /api/models` and
+`POST /api/models/predict`.
 
-| Aspect | Current Go / stub | Artifacts in this folder |
-| --- | --- | --- |
-| MFCC | python_speech_features: Hamming, 26 mel, 512 FFT, `appendEnergy` | librosa: Hann, 40 mel, 400 FFT, Slaney, CMN |
-| Delta | `psf.delta(..., 2)` | librosa delta, width 9 |
-| Pooling | mean + std over 39 channels = 78 | mean + std + 5 segment means = 273 |
-| Classes | 37 (35 keywords + silence + unknown) | 27 (25 commands + silence + unknown) |
-| Classifier | deterministic stub | SVM (RBF) |
-| Threshold | 0.75 | 0.525, `softmax(score * scale)` |
-
-To integrate, update the Go front end (or run inference in Python) to match
-`feature_config.json`, switch the label list to `labels.json`, and validate
-against `testdata/golden_vectors.npz` before enabling the model. The ONNX graph
-already includes the scaler; an ONNX Runtime Go binding or a Python sidecar are
-both viable.
+The legacy Go voice socket remains on the 78-dim / 37-class contract and uses
+`StubClassifier`; it is available as a demo option but is not the default
+frontend voice engine. Its MFCC, pooling, labels, and threshold must not be
+mixed with these trained artifacts. The ONNX graph includes the scaler, while
+the Python joblib path explicitly applies `scaler.joblib` before pooled-model
+inference. Sequence models reuse `seq_norm.npz` and consume every other MFCC
+frame, matching the training-time sequence length.
 
 ## Git LFS
 
