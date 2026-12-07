@@ -13,6 +13,7 @@ from __future__ import annotations
 import csv
 import json
 import math
+import os
 import threading
 import time
 from pathlib import Path
@@ -266,6 +267,17 @@ class ModelRegistry:
             label_config = json.load(handle)
         self.labels: Tuple[str, ...] = tuple(label_config["classes"])
         self.threshold = float(label_config.get("confidence_threshold", 0.525))
+        # Optional demo override. The trained default (0.525) is tuned for
+        # false-trigger control; lowering it makes editor actions fire more
+        # often while demoing. Only applies when explicitly set.
+        override = os.environ.get("AMBATUCODE_CONFIDENCE_THRESHOLD", "").strip()
+        if override:
+            self.threshold = float(override)
+            if not 0.0 <= self.threshold <= 1.0:
+                raise ValueError(
+                    "AMBATUCODE_CONFIDENCE_THRESHOLD must be within [0, 1], "
+                    f"got {self.threshold}"
+                )
         self.score_scale = float(
             label_config.get("score_scale", 0.6309573444801936)
         )

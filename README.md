@@ -124,7 +124,7 @@ go run .
 
 - `AMBATUCODE_VOICE_SCRIPT` — comma-separated labels the Go stub cycles through.
 - `AMBATUCODE_COMMAND_MAP` — override the command map path.
-- `AMBATUCODE_CONFIDENCE_THRESHOLD` — override the Go stub threshold (default `0.75`).
+- `AMBATUCODE_CONFIDENCE_THRESHOLD` — override the action-mapping threshold for the Go stub (default `0.75`) and the trained Python models (default from `ml/model/labels.json`, `0.525`). Lower it (e.g. `0.45`) for a more responsive demo.
 - `NEXT_PUBLIC_MODEL_API_URL` — Python model API origin (default `http://127.0.0.1:8000`).
 - `NEXT_PUBLIC_MODEL_WS_URL` — Python model WebSocket URL (default `ws://127.0.0.1:8000/api/voice/stream`).
 - `NEXT_PUBLIC_VOICE_WS_URL` — Go stub WebSocket URL (default `ws://127.0.0.1:3002/ws/voice`).

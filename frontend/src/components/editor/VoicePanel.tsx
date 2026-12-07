@@ -23,6 +23,12 @@ import {
   type VoiceModelInfo,
   type VoiceResult,
 } from '@/lib/voiceModels';
+import {
+  IGNORED_LABELS,
+  RECOGNIZED_WITHOUT_EFFECT,
+  UNHANDLED_ACTIONS,
+  VOICE_COMMAND_GROUPS,
+} from '@/lib/voiceCommandGuide';
 
 export type { VoiceAction } from '@/lib/voiceModels';
 
@@ -643,8 +649,16 @@ export const VoicePanel: React.FC<VoicePanelProps> = ({ onAction }) => {
             </div>
 
             {result.data.action?.action && (
-              <p className="mt-1 text-[11px] font-medium text-purple-600 dark:text-purple-400">
+              <p
+                className={`mt-1 text-[11px] font-medium ${
+                  UNHANDLED_ACTIONS.has(result.data.action.action)
+                    ? 'text-amber-600 dark:text-amber-400'
+                    : 'text-purple-600 dark:text-purple-400'
+                }`}
+              >
                 → {result.data.action.action}
+                {UNHANDLED_ACTIONS.has(result.data.action.action) &&
+                  ' (not wired in this build)'}
               </p>
             )}
             {result.data.reason && (
@@ -691,6 +705,58 @@ export const VoicePanel: React.FC<VoicePanelProps> = ({ onAction }) => {
             )}
           </section>
         )}
+
+        <section className="px-4 py-3 border-b border-gray-200 dark:border-zinc-800">
+          <div className="flex items-center justify-between">
+            <p className="text-xs font-medium text-gray-800 dark:text-gray-200">
+              Voice command guide
+            </p>
+            <span className="text-[9px] text-gray-400 dark:text-gray-500">19 actions</span>
+          </div>
+
+          <div className="mt-2 space-y-2.5">
+            {VOICE_COMMAND_GROUPS.map((group) => (
+              <div key={group.title}>
+                <p className="text-[9px] font-semibold uppercase tracking-wide text-gray-400 dark:text-gray-500">
+                  {group.title}
+                </p>
+                <ul className="mt-1 space-y-1">
+                  {group.commands.map((command) => (
+                    <li key={command.words} className="text-[10px] leading-relaxed">
+                      <div className="flex items-baseline justify-between gap-2">
+                        <code className="flex-shrink-0 rounded bg-gray-100 px-1 py-0.5 font-mono text-[9px] text-gray-700 dark:bg-zinc-800 dark:text-gray-200">
+                          {command.words}
+                        </code>
+                        <span className="text-right text-gray-500 dark:text-gray-400">
+                          {command.description}
+                        </span>
+                      </div>
+                      {command.requires && (
+                        <p className="text-[9px] text-gray-400 dark:text-gray-500">
+                          ↳ {command.requires}
+                        </p>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ))}
+          </div>
+
+          <div className="mt-2.5 rounded-md border border-gray-200 bg-gray-50 p-2 text-[9px] leading-relaxed text-gray-500 dark:border-zinc-800 dark:bg-zinc-900/60 dark:text-gray-400">
+            <p>
+              <span className="font-medium text-gray-700 dark:text-gray-300">
+                Recognized, no effect in this build:
+              </span>{' '}
+              {RECOGNIZED_WITHOUT_EFFECT.join(', ')}. Their original UI features were removed.
+            </p>
+            <p className="mt-1">
+              <span className="font-medium text-gray-700 dark:text-gray-300">Ignored:</span>{' '}
+              {IGNORED_LABELS.join(', ')}. Actions only fire above the model&apos;s confidence
+              threshold.
+            </p>
+          </div>
+        </section>
 
         <section className="px-4 py-3 border-b border-gray-200 dark:border-zinc-800">
           <div className="flex items-center justify-between gap-2">
