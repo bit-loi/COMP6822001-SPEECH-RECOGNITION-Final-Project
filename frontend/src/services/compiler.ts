@@ -42,7 +42,7 @@ export const executeCode = async (languageExt: string, sourceCode: string): Prom
   }
 
   try {
-    const response = await fetch('http://localhost:3002/api/run', {
+    const response = await fetch('http://127.0.0.1:3002/api/run', {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -67,6 +67,6 @@ export const executeCode = async (languageExt: string, sourceCode: string): Prom
     return JSON.stringify(data);
   } catch (error) {
     console.error('Execution Error:', error);
-    return 'Error: Failed to connect to Backend Compiler Service (Ensure backend is running on port 3001).';
+    return 'Error: Failed to connect to Backend Compiler Service (ensure backend-go is running on port 3002).';
   }
 };
