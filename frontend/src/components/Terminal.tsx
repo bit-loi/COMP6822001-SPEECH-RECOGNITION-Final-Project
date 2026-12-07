@@ -72,6 +72,8 @@ export default function Terminal({ sessionId, onCommand }: TerminalProps) {
     let resizeObserver: ResizeObserver | null = null;
     let isMounted = true;
     let isInitializing = false;
+    let disposed = false;
+    let retryTimer: ReturnType<typeof setTimeout> | undefined;
 
     const initTerminal = async () => {
         if (!terminalRef.current || isInitializing) return;
@@ -104,79 +106,99 @@ export default function Terminal({ sessionId, onCommand }: TerminalProps) {
             xtermRef.current = term;
             fitAddonRef.current = fitAddon;
 
-            // Connect to Go Backend via Native WebSocket
-            const ws = new WebSocket('ws://localhost:3002/ws');
-            wsRef.current = ws;
+            // Connect to Go Backend via Native WebSocket. Use 127.0.0.1
+            // instead of localhost: on Windows localhost may resolve to ::1
+            // while the Go server only listens on IPv4.
+            let failureReported = false;
 
-            ws.onopen = () => {
-                // Connected
-            };
+            const connect = () => {
+                if (disposed) return;
 
-            ws.onmessage = async (event) => {
-                const currentTerm = xtermRef.current;
-                if (!currentTerm) return;
+                const ws = new WebSocket('ws://127.0.0.1:3002/ws');
+                wsRef.current = ws;
 
-                try {
-                    let textToWrite = '';
+                ws.onopen = () => {
+                    failureReported = false;
+                };
 
-                    // 1. Strict Type Guard - ONLY accept string or Blob
-                    if (typeof event.data === 'string') {
-                        textToWrite = event.data;
-                    } else if (event.data instanceof Blob) {
-                        textToWrite = await event.data.text();
-                    } else if (event.data instanceof ArrayBuffer) {
-                        textToWrite = new TextDecoder().decode(event.data);
-                    } else {
-                        console.error('[Terminal] Unexpected data type:', typeof event.data, event.data);
-                        return; // STOP - don't try to convert unknown types
-                    }
+                ws.onmessage = async (event) => {
+                    const currentTerm = xtermRef.current;
+                    if (!currentTerm) return;
 
-                    // 2. Ensure we have a valid string
-                    if (typeof textToWrite !== 'string') {
-                        console.error('[Terminal] textToWrite is not a string:', typeof textToWrite);
-                        return;
-                    }
+                    try {
+                        let textToWrite = '';
 
-                    // 3. JSON Guard
-                    const trimmed = textToWrite.trim();
-                    if (trimmed.startsWith('{') && trimmed.endsWith('}') && trimmed.length < 1000) {
-                        try {
-                            const parsed = JSON.parse(textToWrite);
-                            console.warn('[Terminal] Blocked JSON:', parsed);
-                            
-                            if (parsed.message) {
-                                textToWrite = String(parsed.message);
-                            } else if (parsed.output) {
-                                textToWrite = String(parsed.output);
-                            } else {
-                                return; 
-                            }
-                        } catch (e) {
-                            // Not JSON, continue
+                        // 1. Strict Type Guard - ONLY accept string or Blob
+                        if (typeof event.data === 'string') {
+                            textToWrite = event.data;
+                        } else if (event.data instanceof Blob) {
+                            textToWrite = await event.data.text();
+                        } else if (event.data instanceof ArrayBuffer) {
+                            textToWrite = new TextDecoder().decode(event.data);
+                        } else {
+                            console.error('[Terminal] Unexpected data type:', typeof event.data, event.data);
+                            return; // STOP - don't try to convert unknown types
                         }
+
+                        // 2. Ensure we have a valid string
+                        if (typeof textToWrite !== 'string') {
+                            console.error('[Terminal] textToWrite is not a string:', typeof textToWrite);
+                            return;
+                        }
+
+                        // 3. JSON Guard
+                        const trimmed = textToWrite.trim();
+                        if (trimmed.startsWith('{') && trimmed.endsWith('}') && trimmed.length < 1000) {
+                            try {
+                                const parsed = JSON.parse(textToWrite);
+                                console.warn('[Terminal] Blocked JSON:', parsed);
+
+                                if (parsed.message) {
+                                    textToWrite = String(parsed.message);
+                                } else if (parsed.output) {
+                                    textToWrite = String(parsed.output);
+                                } else {
+                                    return;
+                                }
+                            } catch (e) {
+                                // Not JSON, continue
+                            }
+                        }
+
+                        // 4. Final safety check before write
+                        if (textToWrite && typeof textToWrite === 'string') {
+                            currentTerm.write(textToWrite);
+                        }
+
+                    } catch (err) {
+                        console.error('[Terminal] Error processing message:', err);
                     }
+                };
 
-                    // 4. Final safety check before write
-                    if (textToWrite && typeof textToWrite === 'string') {
-                        currentTerm.write(textToWrite);
+                ws.onerror = () => {
+                    if (!failureReported) {
+                        xtermRef.current?.write('\r\n\x1b[1;31mConnection error. Is the Go Backend running on port 3002?\x1b[0m\r\n');
+                        xtermRef.current?.write('\x1b[1;35mRetrying in 2 seconds...\x1b[0m\r\n');
+                        failureReported = true;
                     }
+                };
 
-                } catch (err) {
-                    console.error('[Terminal] Error processing message:', err);
-                }
+                ws.onclose = () => {
+                    if (disposed) return;
+                    if (!failureReported) {
+                        xtermRef.current?.write('\r\n\x1b[1;35mConnection closed. Reconnecting...\x1b[0m\r\n');
+                        failureReported = true;
+                    }
+                    retryTimer = setTimeout(connect, 2000);
+                };
             };
 
-            ws.onerror = () => {
-                 xtermRef.current?.write('\r\n\x1b[1;31mConnection error. Is the Go Backend running on port 3002?\x1b[0m\r\n');
-            };
-
-            ws.onclose = () => {
-                 xtermRef.current?.write('\r\n\x1b[1;35mConnection closed.\x1b[0m\r\n');
-            };
+            connect();
 
             term.onData((data) => {
                 const currentTerm = xtermRef.current;
-                if (!currentTerm || ws.readyState !== WebSocket.OPEN) return;
+                const currentSocket = wsRef.current;
+                if (!currentTerm || currentSocket?.readyState !== WebSocket.OPEN) return;
 
                 // Handle Enter key - send command
                 if (data === '\r') {
@@ -187,7 +209,7 @@ export default function Terminal({ sessionId, onCommand }: TerminalProps) {
                     
                     // Send command to backend
                     if (commandBuffer.trim()) {
-                        ws.send(commandBuffer);
+                        currentSocket.send(commandBuffer);
                     }
                     
                     // Clear buffer
@@ -237,6 +259,11 @@ export default function Terminal({ sessionId, onCommand }: TerminalProps) {
 
     return () => {
       isMounted = false;
+      disposed = true;
+      if (retryTimer) {
+          clearTimeout(retryTimer);
+          retryTimer = undefined;
+      }
       if (wsRef.current) {
           wsRef.current.close();
           wsRef.current = null;
