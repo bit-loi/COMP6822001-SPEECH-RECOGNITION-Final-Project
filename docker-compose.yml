@@ -20,7 +20,9 @@ services:
     ports:
       - "8000:8000"
     environment:
-      AMBATUCODE_CONFIDENCE_THRESHOLD: ${AMBATUCODE_CONFIDENCE_THRESHOLD:-}
+      # Demo-friendly threshold. The trained default is 0.525; 0.45 keeps
+      # correctly recognised commands usable through laptop microphones.
+      AMBATUCODE_CONFIDENCE_THRESHOLD: ${AMBATUCODE_CONFIDENCE_THRESHOLD:-0.45}
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
     restart: unless-stopped
 
@@ -32,7 +34,7 @@ services:
     ports:
       - "3002:3002"
     environment:
-      AMBATUCODE_CONFIDENCE_THRESHOLD: ${AMBATUCODE_CONFIDENCE_THRESHOLD:-}
+      AMBATUCODE_CONFIDENCE_THRESHOLD: ${AMBATUCODE_CONFIDENCE_THRESHOLD:-0.45}
       AMBATUCODE_VOICE_SCRIPT: ${AMBATUCODE_VOICE_SCRIPT:-}
       AMBATUCODE_WORKDIR: /home/sandbox/workspace
     restart: unless-stopped

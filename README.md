@@ -155,7 +155,7 @@ When running with Docker, put these in a root `.env` file (git-ignored); Compose
 
 - `AMBATUCODE_VOICE_SCRIPT` — comma-separated labels the Go stub cycles through.
 - `AMBATUCODE_COMMAND_MAP` — override the command map path.
-- `AMBATUCODE_CONFIDENCE_THRESHOLD` — override the action-mapping threshold for the Go stub (default `0.75`) and the trained Python models (default from `ml/model/labels.json`, `0.525`). Lower it (e.g. `0.45`) for a more responsive demo.
+- `AMBATUCODE_CONFIDENCE_THRESHOLD` — override the action-mapping threshold for the Go stub (default `0.75`) and the trained Python models (default from `ml/model/labels.json`, `0.525`). Docker Compose and the local `.env` use `0.45` for a more responsive demo; raise it back to `0.525` for stricter evaluation.
 - `GEMINI_API_KEY` — optional; only needed by the legacy agent endpoints.
 - `NEXT_PUBLIC_MODEL_API_URL` — Python model API origin (default `http://127.0.0.1:8000`).
 - `NEXT_PUBLIC_MODEL_WS_URL` — Python model WebSocket URL (default `ws://127.0.0.1:8000/api/voice/stream`).
