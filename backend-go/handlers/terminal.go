@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 
 	"github.com/gofiber/websocket/v2"
@@ -18,9 +19,16 @@ var HostWorkDir = os.Getenv("AMBATUCODE_WORKDIR")
 func TerminalSocket(c *websocket.Conn) {
 	defer c.Close()
 
+	// The terminal works both on the native Windows host and inside the Linux
+	// container, so pick the shell at runtime instead of assuming cmd.exe.
+	shell, shellFlag := "cmd", "/C"
+	if runtime.GOOS != "windows" {
+		shell, shellFlag = "/bin/sh", "-c"
+	}
+
 	c.WriteMessage(websocket.TextMessage, []byte("\r\n\x1b[1;35mInitializing Local Sandbox...\x1b[0m\r\n"))
 	c.WriteMessage(websocket.TextMessage, []byte("\x1b[1;35mLocal Terminal Ready!\x1b[0m\r\n"))
-	c.WriteMessage(websocket.TextMessage, []byte("\x1b[35mEnvironment: Local Windows Host.\x1b[0m\r\n\r\n"))
+	c.WriteMessage(websocket.TextMessage, []byte("\x1b[35mEnvironment: Local "+runtime.GOOS+" Host.\x1b[0m\r\n\r\n"))
 
 	// Track current working directory
 	currentDir := HostWorkDir
@@ -77,7 +85,7 @@ func TerminalSocket(c *websocket.Conn) {
 		}
 
 		// Execute local command
-		cmd := exec.Command("cmd", "/C", command)
+		cmd := exec.Command(shell, shellFlag, command)
 		cmd.Dir = currentDir
 
 		// Capture output

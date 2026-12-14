@@ -19,6 +19,9 @@ func main() {
 	app.Use(cors.New())
 
 	// Routes
+	app.Get("/health", func(c *fiber.Ctx) error {
+		return c.JSON(fiber.Map{"status": "healthy"})
+	})
 	app.Post("/api/run", handlers.ExecuteCode)
 
 	app.Use("/ws", func(c *fiber.Ctx) error {

@@ -52,6 +52,7 @@ The legacy Go stub also recognises the ten Speech Commands v2 words with no acti
 | `backend-python/` | FastAPI editor/file/agent APIs and trained voice model inference |
 | `ml/` | Trained classical models, feature contract, and evaluation reports |
 | `docs/` | Historical migration notes |
+| `docker-compose.yml` | Runs both backends in Docker (`docker compose up --build`) |
 
 ## Model Artifacts
 
@@ -74,26 +75,47 @@ after cloning, then `git lfs pull` if the files were not fetched automatically.
 
 ### Prerequisites
 
-- Node.js 20+
-- Python 3.10+
-- Go 1.21+
+- Docker Desktop (or Docker Engine with Compose v2) — recommended for the backends
+- Node.js 20+ — frontend
+- Python 3.10+ and Go 1.21+ — only for the manual (non-Docker) backend setup
 
-### Quick Start
+### Quick Start (Docker)
 
-1. **Clone the repository**
+The Python and Go backends are containerised. The frontend still runs locally with npm so the browser can reach the published ports.
+
+1. **Clone the repository and fetch the model artifacts**
    ```bash
    git clone <repository-url>
    cd AmbatuCode
+   git lfs install
+   git lfs pull
    ```
+   The trained models in `ml/model` are Git LFS objects. The Python image build fails early with a clear message if they were not fetched.
 
-2. **Frontend**
+2. **Start both backends**
+   ```bash
+   docker compose up --build
+   ```
+   - Python API (voice models): [http://127.0.0.1:8000/health](http://127.0.0.1:8000/health) and [http://127.0.0.1:8000/api/models](http://127.0.0.1:8000/api/models)
+   - Go engine (terminal and code execution): [http://127.0.0.1:3002/health](http://127.0.0.1:3002/health) and `ws://127.0.0.1:3002/ws`
+   - Voice WebSocket: `ws://127.0.0.1:8000/api/voice/stream`
+
+   The first build downloads the Python packages and the Go toolchain; later starts are fast. Stop with `Ctrl+C`, or `docker compose down`.
+
+3. **Frontend**
    ```bash
    cd frontend
    npm install
    npm run dev
    ```
 
-3. **Python backend**
+4. Open [http://localhost:3000](http://localhost:3000), wait for the voice panel to show **Online**, choose a recognition model, tap the mic, say one command, then tap stop.
+
+The Go container includes Python 3, Node.js, Go, gcc/g++, and bash for `/api/run` and the web terminal; Rust is not installed in the image.
+
+### Manual Setup (without Docker)
+
+1. **Python backend**
    ```bash
    cd backend-python
    python -m venv venv
@@ -102,13 +124,20 @@ after cloning, then `git lfs pull` if the files were not fetched automatically.
    .\venv\Scripts\python.exe -m uvicorn main:app --port 8000
    ```
 
-4. **Go execution engine** (terminal and code execution)
+2. **Go execution engine** (terminal and code execution)
    ```bash
    cd backend-go
    go run .
    ```
 
-5. Open [http://localhost:3000](http://localhost:3000), wait for the voice panel to show **Online**, choose a recognition model, tap the mic, say one command, then tap stop.
+3. **Frontend**
+   ```bash
+   cd frontend
+   npm install
+   npm run dev
+   ```
+
+4. Open [http://localhost:3000](http://localhost:3000), wait for the voice panel to show **Online**, choose a recognition model, tap the mic, say one command, then tap stop.
 
 ### Legacy Demo With the Go Stub Classifier
 
@@ -122,12 +151,23 @@ go run .
 
 ### Environment
 
+When running with Docker, put these in a root `.env` file (git-ignored); Compose forwards them to the containers.
+
 - `AMBATUCODE_VOICE_SCRIPT` — comma-separated labels the Go stub cycles through.
 - `AMBATUCODE_COMMAND_MAP` — override the command map path.
 - `AMBATUCODE_CONFIDENCE_THRESHOLD` — override the action-mapping threshold for the Go stub (default `0.75`) and the trained Python models (default from `ml/model/labels.json`, `0.525`). Lower it (e.g. `0.45`) for a more responsive demo.
+- `GEMINI_API_KEY` — optional; only needed by the legacy agent endpoints.
 - `NEXT_PUBLIC_MODEL_API_URL` — Python model API origin (default `http://127.0.0.1:8000`).
 - `NEXT_PUBLIC_MODEL_WS_URL` — Python model WebSocket URL (default `ws://127.0.0.1:8000/api/voice/stream`).
 - `NEXT_PUBLIC_VOICE_WS_URL` — Go stub WebSocket URL (default `ws://127.0.0.1:3002/ws/voice`).
+
+For example:
+
+```dotenv
+# .env at the repository root, read by docker compose
+AMBATUCODE_CONFIDENCE_THRESHOLD=0.45
+# GEMINI_API_KEY=...
+```
 
 ---
 

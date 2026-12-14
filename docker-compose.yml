@@ -1,0 +1,38 @@
+name: ambatucode
+
+# Runs both backends. The Next.js frontend still runs locally with npm:
+#   cd frontend && npm install && npm run dev
+#
+# Usage:
+#   git lfs pull
+#   docker compose up --build
+#
+# Optional overrides can be set in a root .env file (git-ignored), e.g.
+# AMBATUCODE_CONFIDENCE_THRESHOLD=0.45, GEMINI_API_KEY=..., or
+# AMBATUCODE_VOICE_SCRIPT=go,stop for the Go stub.
+
+services:
+  backend-python:
+    build:
+      context: .
+      dockerfile: backend-python/Dockerfile
+    image: ambatucode/backend-python:local
+    ports:
+      - "8000:8000"
+    environment:
+      AMBATUCODE_CONFIDENCE_THRESHOLD: ${AMBATUCODE_CONFIDENCE_THRESHOLD:-}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+    restart: unless-stopped
+
+  backend-go:
+    build:
+      context: .
+      dockerfile: backend-go/Dockerfile
+    image: ambatucode/backend-go:local
+    ports:
+      - "3002:3002"
+    environment:
+      AMBATUCODE_CONFIDENCE_THRESHOLD: ${AMBATUCODE_CONFIDENCE_THRESHOLD:-}
+      AMBATUCODE_VOICE_SCRIPT: ${AMBATUCODE_VOICE_SCRIPT:-}
+      AMBATUCODE_WORKDIR: /home/sandbox/workspace
+    restart: unless-stopped

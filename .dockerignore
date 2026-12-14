@@ -1,0 +1,21 @@
+# Build context for backend-python: only the app code and the ml/ artifacts are
+# needed. Everything else is excluded to keep the context small.
+.git
+.github
+.opencode
+.freebuff
+docs
+frontend
+
+# Python caches, virtualenvs, and local secrets.
+**/__pycache__
+**/*.py[cod]
+backend-python/venv
+backend-python/.venv
+backend-python/.pytest_cache
+backend-python/.env
+backend-python/.env.*
+backend-python/tests
+
+# Training-only data: the runtime only needs ml/model and ml/reports.
+ml/testdata
