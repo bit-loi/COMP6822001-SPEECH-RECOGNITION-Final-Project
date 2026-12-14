@@ -13,31 +13,33 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
+  metadataBase: new URL(
+    process.env.NEXT_PUBLIC_SITE_URL ?? "http://localhost:3000"
+  ),
   title: "AmbatuCode - Voice-Controlled Code Editor",
   description:
-    "A voice-controlled code editor for developers recovering from hand injuries, with an AI agent that creates files, runs commands, and commits changes.",
+    "A voice-controlled code editor for the Speech Recognition final project, with local classical keyword models and no cloud speech APIs.",
   keywords: [
     "code editor",
     "voice control",
     "speech recognition",
-    "hand injury",
+    "keyword spotting",
     "accessibility",
-    "AI",
     "developer tools",
   ],
   authors: [{ name: "AmbatuCode Team" }],
   icons: {
     icon: [
-      { url: '/logo.png?v=1', type: 'image/png' },
-      { url: '/favicon.ico?v=1', sizes: 'any' },
+      { url: '/favicon.ico', sizes: 'any' },
+      { url: '/logo.png', type: 'image/png' },
     ],
-    shortcut: '/logo.png?v=1',
-    apple: '/logo.png?v=1',
+    shortcut: '/logo.png',
+    apple: '/logo.png',
   },
   openGraph: {
     title: "AmbatuCode - Voice-Controlled Code Editor",
     description:
-      "A voice-controlled code editor for developers recovering from hand injuries",
+      "A voice-controlled code editor with local, classical speech recognition",
     type: "website",
     images: ['/logo.png'],
   },
@@ -54,9 +56,6 @@ export default function RootLayout({
   return (
     <html lang="en" suppressHydrationWarning>
       <head>
-        <link rel="icon" type="image/png" sizes="32x32" href="/logo.png?v=1" />
-        <link rel="icon" type="image/png" sizes="16x16" href="/logo.png?v=1" />
-        <link rel="apple-touch-icon" sizes="180x180" href="/logo.png?v=1" />
         <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/devicons/devicon@latest/devicon.min.css" />
       </head>
       <body

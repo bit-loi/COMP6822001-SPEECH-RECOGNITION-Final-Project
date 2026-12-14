@@ -113,6 +113,11 @@ func runLocal(dir, sourcePath string, runner localRun) runResult {
 	ctx, cancel := context.WithTimeout(context.Background(), runTimeout)
 	defer cancel()
 
+	// Debian/Ubuntu images usually only ship `python3`, while Windows and
+	// many dev machines expose `python`. Resolve the interpreter once so the
+	// same code runs on both.
+	commandName := resolveRunCommand(runner.run[0])
+
 	args := append([]string{}, runner.run[1:]...)
 	var binaryPath string
 	if runner.run[0] == "rustc" || runner.run[0] == "gcc" || runner.run[0] == "g++" {
@@ -123,7 +128,7 @@ func runLocal(dir, sourcePath string, runner localRun) runResult {
 		args = append(args, sourcePath)
 	}
 
-	build := exec.CommandContext(ctx, runner.run[0], args...)
+	build := exec.CommandContext(ctx, commandName, args...)
 	build.Dir = dir
 	var buildOut, buildErr bytes.Buffer
 	build.Stdout = &buildOut
@@ -184,4 +189,19 @@ func exitCode(cmd *exec.Cmd) int {
 		return -1
 	}
 	return cmd.ProcessState.ExitCode()
+}
+
+// resolveRunCommand returns the first available executable for a language
+// runner. It only special-cases Python, where Linux distributions commonly
+// provide `python3` instead of `python`.
+func resolveRunCommand(name string) string {
+	if _, err := exec.LookPath(name); err == nil {
+		return name
+	}
+	if name == "python" {
+		if _, err := exec.LookPath("python3"); err == nil {
+			return "python3"
+		}
+	}
+	return name
 }

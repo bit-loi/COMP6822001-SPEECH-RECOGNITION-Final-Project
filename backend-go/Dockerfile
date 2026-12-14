@@ -35,7 +35,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         nodejs \
         npm \
         python3 \
-    && rm -rf /var/lib/apt/lists/*
+    && rm -rf /var/lib/apt/lists/* \
+    && ln -s /usr/bin/python3 /usr/local/bin/python
 
 # Reuse the exact Go toolchain from the builder for `go run` in the sandbox.
 COPY --from=build /usr/local/go /usr/local/go

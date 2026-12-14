@@ -52,6 +52,43 @@ const GO_VOICE_WS_URL =
   process.env.NEXT_PUBLIC_VOICE_WS_URL ?? 'ws://127.0.0.1:3002/ws/voice';
 const TARGET_SAMPLE_RATE = 16000;
 
+// Inlined AudioWorklet source: no extra asset or bundler configuration needed.
+// The processor batches 2048 frames before posting, so the WebSocket receives
+// the same manageable chunk size as the old ScriptProcessorNode path.
+const PCM_CAPTURE_PROCESSOR = 'ambatucode-pcm-capture';
+const PCM_CAPTURE_WORKLET = `
+class AmbatuCodePcmCapture extends AudioWorkletProcessor {
+  constructor() {
+    super();
+    this.buffer = new Float32Array(2048);
+    this.offset = 0;
+  }
+
+  process(inputs) {
+    const channel = inputs[0] && inputs[0][0];
+    if (!channel) return true;
+
+    let index = 0;
+    while (index < channel.length) {
+      const take = Math.min(channel.length - index, this.buffer.length - this.offset);
+      this.buffer.set(channel.subarray(index, index + take), this.offset);
+      this.offset += take;
+      index += take;
+
+      if (this.offset === this.buffer.length) {
+        const chunk = this.buffer.slice();
+        this.port.postMessage(chunk, [chunk.buffer]);
+        this.offset = 0;
+      }
+    }
+
+    return true;
+  }
+}
+
+registerProcessor('${PCM_CAPTURE_PROCESSOR}', AmbatuCodePcmCapture);
+`;
+
 function resampleTo16k(input: Float32Array, inputRate: number): Float32Array {
   if (inputRate === TARGET_SAMPLE_RATE) return input;
 
@@ -135,7 +172,8 @@ export const VoicePanel: React.FC<VoicePanelProps> = ({ onAction }) => {
   const streamRef = useRef<MediaStream | null>(null);
   const audioContextRef = useRef<AudioContext | null>(null);
   const sourceRef = useRef<MediaStreamAudioSourceNode | null>(null);
-  const processorRef = useRef<ScriptProcessorNode | null>(null);
+  const processorRef = useRef<AudioWorkletNode | ScriptProcessorNode | null>(null);
+  const sinkRef = useRef<GainNode | null>(null);
   const recordingRef = useRef(false);
   const onActionRef = useRef(onAction);
   const catalogInitializedRef = useRef(false);
@@ -151,10 +189,12 @@ export const VoicePanel: React.FC<VoicePanelProps> = ({ onAction }) => {
   const releaseAudio = useCallback(() => {
     recordingRef.current = false;
     processorRef.current?.disconnect();
+    sinkRef.current?.disconnect();
     sourceRef.current?.disconnect();
     streamRef.current?.getTracks().forEach((track) => track.stop());
 
     processorRef.current = null;
+    sinkRef.current = null;
     sourceRef.current = null;
     streamRef.current = null;
 
@@ -330,21 +370,55 @@ export const VoicePanel: React.FC<VoicePanelProps> = ({ onAction }) => {
       await audioContext.resume();
 
       const source = audioContext.createMediaStreamSource(stream);
-      const processor = audioContext.createScriptProcessor(4096, 1, 1);
-
-      processor.onaudioprocess = (event) => {
+      const sendChunk = (input: Float32Array) => {
         if (!recordingRef.current) return;
 
         const activeSocket = socketRef.current;
         if (!activeSocket || activeSocket.readyState !== WebSocket.OPEN) return;
 
-        const input = event.inputBuffer.getChannelData(0);
         const resampled = resampleTo16k(input, audioContext.sampleRate);
         activeSocket.send(floatToPcm16(resampled));
       };
 
-      source.connect(processor);
-      processor.connect(audioContext.destination);
+      let processor: AudioWorkletNode | ScriptProcessorNode;
+      if (audioContext.audioWorklet) {
+        const workletUrl = URL.createObjectURL(
+          new Blob([PCM_CAPTURE_WORKLET], { type: 'application/javascript' })
+        );
+        try {
+          await audioContext.audioWorklet.addModule(workletUrl);
+        } finally {
+          URL.revokeObjectURL(workletUrl);
+        }
+
+        const worklet = new AudioWorkletNode(audioContext, PCM_CAPTURE_PROCESSOR, {
+          numberOfInputs: 1,
+          numberOfOutputs: 1,
+          outputChannelCount: [1],
+        });
+        worklet.port.onmessage = (event: MessageEvent<Float32Array>) => {
+          sendChunk(event.data);
+        };
+
+        // A muted gain node keeps the worklet in the rendering graph without
+        // echoing the microphone back to the speakers.
+        const sink = audioContext.createGain();
+        sink.gain.value = 0;
+        source.connect(worklet);
+        worklet.connect(sink);
+        sink.connect(audioContext.destination);
+        sinkRef.current = sink;
+        processor = worklet;
+      } else {
+        // Fallback for browsers without AudioWorklet support.
+        const legacy = audioContext.createScriptProcessor(4096, 1, 1);
+        legacy.onaudioprocess = (event) => {
+          sendChunk(event.inputBuffer.getChannelData(0));
+        };
+        source.connect(legacy);
+        legacy.connect(audioContext.destination);
+        processor = legacy;
+      }
 
       streamRef.current = stream;
       audioContextRef.current = audioContext;
