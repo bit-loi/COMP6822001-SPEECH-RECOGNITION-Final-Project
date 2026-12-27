@@ -10,8 +10,7 @@ from fastapi.testclient import TestClient
 
 from main import app
 
-ROOT = Path(__file__).resolve().parents[2]
-GOLDEN = ROOT / "ml" / "testdata" / "golden_vectors.npz"
+GOLDEN = Path(__file__).resolve().parent / "data" / "golden_vectors.npz"
 
 
 @pytest.fixture(scope="module")

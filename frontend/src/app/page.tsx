@@ -2,7 +2,6 @@
 
 import { useEffect, useState, useRef, useMemo } from 'react';
 import { useTheme } from 'next-themes';
-import { useContextManager } from '@/lib/memory';
 import Editor from '@monaco-editor/react';
 import { configureMonacoEditor, getMonacoLanguage } from '@/lib/monacoConfig';
 
@@ -21,7 +20,6 @@ import { useToast } from '@/hooks/use-toast';
 
 export default function EditorPage() {
   const { resolvedTheme, setTheme } = useTheme();
-  const contextManager = useContextManager();
   const [mounted, setMounted] = useState(false);
   const { toast } = useToast();
 
@@ -118,20 +116,6 @@ export default function EditorPage() {
   const folderInputRef = useRef<HTMLInputElement>(null);
   const editorRef = useRef<any>(null);
 
-  useEffect(() => {
-    contextManager.startSession();
-
-    return () => {
-      contextManager.endSession();
-    };
-  }, []);
-
-  useEffect(() => {
-    if (currentFilePath && code) {
-      contextManager.setCurrentFile(currentFilePath, code, 'rust');
-    }
-  }, [currentFilePath, code]);
-
   // Terminal resize
   useEffect(() => {
     const handleMouseMove = (e: MouseEvent) => {
@@ -172,15 +156,7 @@ export default function EditorPage() {
     setIsEditorReady(true);
     
     editor.onDidChangeModelContent(() => {
-      const newCode = editor.getValue();
-      setCode(newCode);
-      
-      contextManager.addEdit({
-        type: 'replace',
-        filePath: currentFilePath,
-        position: { line: 0, column: 0 },
-        content: newCode,
-      });
+      setCode(editor.getValue());
     });
   };
 

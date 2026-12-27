@@ -1,7 +1,8 @@
 # syntax=docker/dockerfile:1
 # Trained classical keyword models for AmbatuCode.
 #
-# Build from the repository root so the ml/ artifacts can be copied in:
+# The model artifacts ship inside backend-python/ml_models. Build from the
+# repository root so the optional ml/reports metrics can be copied in too:
 #   docker build -f backend-python/Dockerfile -t ambatucode/backend-python .
 # Or simply run `docker compose up --build` from the repository root.
 FROM python:3.12-slim-bookworm
@@ -26,15 +27,14 @@ WORKDIR /app/backend-python
 COPY backend-python/requirements.txt ./
 RUN pip install --no-cache-dir -r requirements.txt
 
-# Application code. The model registry resolves the repository root as two
-# levels above services/model_registry.py, so keep backend-python/ next to ml/.
+# Application code, including the model artifacts in ml_models/. The catalog
+# metrics are read from ../ml/reports (optional), so keep that layout.
 COPY backend-python/ ./
-COPY ml/model /app/ml/model
 COPY ml/reports /app/ml/reports
 
 # Fail fast with a clear message when the Git LFS artifacts were not pulled.
-RUN test "$(stat -c%s /app/ml/model/svm.joblib 2>/dev/null || echo 0)" -gt 1000000 \
-    || (echo "ERROR: ml/model/svm.joblib is missing or is a Git LFS pointer. Run 'git lfs pull' before building." && exit 1)
+RUN test "$(stat -c%s /app/backend-python/ml_models/svm.joblib 2>/dev/null || echo 0)" -gt 1000000 \
+    || (echo "ERROR: backend-python/ml_models/svm.joblib is missing or is a Git LFS pointer. Run 'git lfs pull' before building." && exit 1)
 
 RUN chown -R app:app /app
 USER app

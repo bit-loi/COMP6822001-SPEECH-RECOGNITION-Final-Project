@@ -6,7 +6,7 @@ plugs into; nothing here depends on a particular model family.
 
 The interface currently describes the legacy 37-class / 78-dim contract used by
 the Go engine and the stub (Google Speech Commands v2: 35 keywords plus
-``silence`` and ``unknown``). The newer trained artifacts in ``ml/`` use 27
+``silence`` and ``unknown``). The newer trained artifacts in ``ml_models/`` use 27
 classes (the 25 editor commands plus ``silence`` and ``unknown``) and a 273-dim
 pool; see ``ml/README.md`` before wiring them in.
 
@@ -53,14 +53,14 @@ FeatureVector = Sequence[float]
 
 # 39 channels (13 MFCC + 13 delta + 13 delta-delta), each pooled to a mean and a
 # standard deviation. Must equal FeatureDim in backend-go/voice/params.go.
-# The trained artifacts in ml/ use 273 features (mean + std + 5 segment means).
+# The trained artifacts in ml_models/ use 273 features (mean + std + 5 segment means).
 FEATURE_DIM = 78
 
 # Legacy Google Speech Commands v2 label set: 35 keywords plus ``silence`` and
 # ``unknown``, in alphabetical order (the order ``sorted(np.unique(labels))``
 # gives in the legacy training script, and therefore the output order of a model
 # trained that way). Must equal the label list in backend-go/voice/params.go and
-# the classes in command_map.json. The ml/ artifacts use a 27-class subset.
+# the classes in command_map.json. The ml_models/ artifacts use a 27-class subset.
 _KEYWORDS_V2 = (
     "backward", "bed", "bird", "cat", "dog", "down", "eight", "five", "follow",
     "forward", "four", "go", "happy", "house", "learn", "left", "marvin", "nine",

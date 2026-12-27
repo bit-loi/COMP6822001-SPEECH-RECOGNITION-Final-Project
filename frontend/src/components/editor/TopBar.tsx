@@ -1,6 +1,5 @@
 import React from 'react';
 import { Menu, X, Play, FileCode, FileText, Settings, Image } from 'lucide-react';
-import { AutoSaveIndicator } from '@/components/memory';
 import { ModeToggle } from '@/components/mode-toggle';
 import { FileNode, findNodeContent } from '@/types/editor';
 import { getTranslation, type Language } from '@/lib/translations';
@@ -161,7 +160,6 @@ export const TopBar: React.FC<TopBarProps> = ({
            <span>{t("topbar.run") || "Run"}</span>
          </button>
          <ModeToggle />
-         <AutoSaveIndicator />
       </div>
     </div>
   );

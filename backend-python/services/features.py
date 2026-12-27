@@ -1,6 +1,6 @@
-"""Feature extraction for the trained classical keyword models in ``ml/``.
+"""Feature extraction for the trained classical keyword models in ``ml_models/``.
 
-This module is the Python mirror of ``ml/model/feature_config.json``.  It must
+This module is the Python mirror of ``ml_models/feature_config.json``.  It must
 stay numerically compatible with the artifacts used during training:
 
 * 16 kHz mono, 1 s clips (16,000 samples)
@@ -10,7 +10,7 @@ stay numerically compatible with the artifacts used during training:
 * delta and delta-delta with ``width=9`` (Savitzky-Golay, interp)
 * pooling: ``concat[mean, std, mean of 5 temporal segments]`` -> 273 floats
 
-The golden vectors in ``ml/testdata/golden_vectors.npz`` pin this contract.
+The golden vectors in ``tests/data/golden_vectors.npz`` pin this contract.
 If you change anything here, run the parity test in
 ``backend-python/tests/test_model_features.py`` first.
 """
@@ -35,7 +35,7 @@ N_SEGMENTS = 5
 POOLED_DIM = 273
 DELTA_WIDTH = 9
 
-# Word-centering thresholds from ml/model/feature_config.json.
+# Word-centering thresholds from ml_models/feature_config.json.
 CENTER_REL_THRESHOLD = 0.08
 CENTER_ABS_FLOOR = 0.002
 
@@ -200,7 +200,7 @@ def extract_features(
 
 def feature_config_path() -> Path:
     """Location of the training feature contract (for diagnostics/tests)."""
-    return Path(__file__).resolve().parents[2] / "ml" / "model" / "feature_config.json"
+    return Path(__file__).resolve().parents[1] / "ml_models" / "feature_config.json"
 
 
 def warm_up() -> None:

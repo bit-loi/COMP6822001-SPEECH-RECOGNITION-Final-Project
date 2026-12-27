@@ -6,7 +6,7 @@
 // feature-extraction constants must match whatever produces the training
 // features on the Python side; see docs/MIGRATION_NOTES.md for the exact
 // python_speech_features call that reproduces them. The trained artifacts in
-// ml/ use a newer librosa/273-dim contract instead (see ml/README.md).
+// backend-python/ml_models use a newer librosa/273-dim contract instead (see ml/README.md).
 package voice
 
 // ---------------------------------------------------------------------------
@@ -169,7 +169,7 @@ const (
 	// FeatureDim is the length of the pooled utterance vector handed to the
 	// classifier: the mean of every channel followed by the standard deviation
 	// (ddof = 0) of every channel. This matches the legacy pool_features()
-	// contract; the newer artifacts in ml/ use a 273-dim pool instead.
+	// contract; the newer artifacts in ml_models/ use a 273-dim pool instead.
 	FeatureDim = 2 * NumFeatureChannels
 )
 

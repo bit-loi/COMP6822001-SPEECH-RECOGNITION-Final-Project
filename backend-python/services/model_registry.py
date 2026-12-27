@@ -1,4 +1,4 @@
-"""Runtime registry for the classical keyword models in ``ml/model``.
+"""Runtime registry for the classical keyword models in ``backend-python/ml_models``.
 
 The artifacts were trained with scikit-learn / hmmlearn and exported as joblib
 files plus one ONNX SVM.  This module loads them lazily (some are tens of MB)
@@ -30,8 +30,12 @@ from services.features import (
     prepare_clip,
 )
 
-ROOT = Path(__file__).resolve().parents[2]
-DEFAULT_MODEL_DIR = ROOT / "ml" / "model"
+BACKEND_DIR = Path(__file__).resolve().parents[1]
+ROOT = BACKEND_DIR.parent
+# The deployable artifacts live inside the backend so it runs on its own.
+DEFAULT_MODEL_DIR = BACKEND_DIR / "ml_models"
+# Evaluation reports stay in ml/reports. They only feed the catalog metrics
+# and are optional: a missing report leaves the metrics empty.
 DEFAULT_REPORT_DIR = ROOT / "ml" / "reports"
 DEFAULT_LABELS_PATH = DEFAULT_MODEL_DIR / "labels.json"
 DEFAULT_COMMAND_MAP_PATH = (
@@ -200,7 +204,7 @@ class _GmmHmmRunner(_Runner):
     def predict(self, sequence: np.ndarray, pooled: np.ndarray):
         start = time.perf_counter()
         # The sequence models were trained on every other 10 ms frame and on
-        # per-channel normalised features (ml/model/seq_norm.npz).
+        # per-channel normalised features (ml_models/seq_norm.npz).
         seq = np.asarray(sequence[::2], dtype=np.float64)
         seq = (seq - self._mean) / self._scale
         scores = np.asarray([model.score(seq) for model in self._models])

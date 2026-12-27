@@ -8,8 +8,8 @@ name: ambatucode
 #   docker compose up --build
 #
 # Optional overrides can be set in a root .env file (git-ignored), e.g.
-# AMBATUCODE_CONFIDENCE_THRESHOLD=0.45, GEMINI_API_KEY=..., or
-# AMBATUCODE_VOICE_SCRIPT=go,stop for the Go stub.
+# AMBATUCODE_CONFIDENCE_THRESHOLD=0.45 or AMBATUCODE_VOICE_SCRIPT=go,stop for
+# the Go stub.
 
 services:
   backend-python:
@@ -23,7 +23,6 @@ services:
       # Demo-friendly threshold. The trained default is 0.525; 0.45 keeps
       # correctly recognised commands usable through laptop microphones.
       AMBATUCODE_CONFIDENCE_THRESHOLD: ${AMBATUCODE_CONFIDENCE_THRESHOLD:-0.45}
-      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
     restart: unless-stopped
 
   backend-go:

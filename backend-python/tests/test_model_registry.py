@@ -8,8 +8,7 @@ import pytest
 
 from services.model_registry import get_registry
 
-ROOT = Path(__file__).resolve().parents[2]
-GOLDEN = ROOT / "ml" / "testdata" / "golden_vectors.npz"
+GOLDEN = Path(__file__).resolve().parent / "data" / "golden_vectors.npz"
 
 MODEL_IDS = ["svm", "random_forest", "knn", "gmm_hmm", "dtw"]
 

@@ -4,7 +4,7 @@
 
 Speak short keywords, and the editor turns them into actions: run the active file, stop, scroll, switch tabs, change the theme, undo/redo, or jump to a tab by number.
 
-> **Final Project — Speech Recognition.** The speech path is deliberately classical: local MFCC features and a non-deep-learning keyword classifier over Google Speech Commands v2, with no cloud speech APIs. The trained artifacts in `ml/` cover the 25 editor commands plus `silence` and `unknown` (27 classes), and the Voice Models panel lets users switch between five trained models.
+> **Final Project — Speech Recognition.** The speech path is deliberately classical: local MFCC features and a non-deep-learning keyword classifier over Google Speech Commands v2, with no LLM and no cloud speech APIs. The trained artifacts in `backend-python/ml_models/` cover the 25 editor commands plus `silence` and `unknown` (27 classes), and the Voice Models panel lets users switch between five trained models.
 
 ---
 
@@ -30,7 +30,7 @@ No audio is stored, and no cloud speech API is used.
 | `one` … `nine`, `zero` | Select an open tab |
 | `yes` / `no` | Confirm / cancel (UI-dependent) |
 
-The legacy Go stub also recognises the ten Speech Commands v2 words with no action. The trained models in `ml/` omit them; see `ml/README.md` for the exact vocabulary. The mapping itself lives in `backend-python/services/command_map.json`.
+The legacy Go stub also recognises the ten Speech Commands v2 words with no action. The trained models in `backend-python/ml_models/` omit them; see `ml/README.md` for the exact vocabulary. The mapping itself lives in `backend-python/services/command_map.json`.
 
 ---
 
@@ -38,8 +38,8 @@ The legacy Go stub also recognises the ten Speech Commands v2 words with no acti
 
 - **Frontend**: Next.js App Router, TypeScript, Tailwind CSS, Monaco Editor.
 - **Backend (Go)**: Go Fiber execution engine and terminal.
-- **Backend (Python)**: FastAPI editor/file/agent APIs and local multi-model voice inference.
-- **Speech features**: 13 MFCC + delta + delta-delta (39 channels), 25 ms window, 10 ms hop, 16 kHz mono, pooled to 273 features for SVM, Random Forest, and k-NN. GMM-HMM and DTW use the normalized 39-channel sequence. The exact recipe is documented in `ml/model/feature_config.json` and validated against `ml/testdata/golden_vectors.npz`.
+- **Backend (Python)**: FastAPI service for local multi-model keyword inference (no LLM, no cloud API).
+- **Speech features**: 13 MFCC + delta + delta-delta (39 channels), 25 ms window, 10 ms hop, 16 kHz mono, pooled to 273 features for SVM, Random Forest, and k-NN. GMM-HMM and DTW use the normalized 39-channel sequence. The exact recipe is documented in `backend-python/ml_models/feature_config.json` and validated against `backend-python/tests/data/golden_vectors.npz`.
 
 ---
 
@@ -49,14 +49,15 @@ The legacy Go stub also recognises the ten Speech Commands v2 words with no acti
 | --- | --- |
 | `frontend/` | Next.js editor UI (Monaco, terminal, voice panel) |
 | `backend-go/` | Go execution engine, terminal, and legacy stub voice socket |
-| `backend-python/` | FastAPI editor/file/agent APIs and trained voice model inference |
-| `ml/` | Trained classical models, feature contract, and evaluation reports |
+| `backend-python/` | FastAPI voice model inference |
+| `backend-python/ml_models/` | Deployable trained models, scaler, label and feature contracts |
+| `ml/` | Evaluation reports and model documentation |
 | `docs/` | Historical migration notes |
 | `docker-compose.yml` | Runs both backends in Docker (`docker compose up --build`) |
 
 ## Model Artifacts
 
-The trained models and evaluation reports live in `ml/`; see
+The trained models live in `backend-python/ml_models/` and the evaluation reports in `ml/reports/`; see
 [`ml/README.md`](ml/README.md) for the full file list, metrics, and the
 inference decision rule. The Voice Models panel supports SVM (RBF), Random
 Forest, k-NN, GMM-HMM, and DTW templates. The recommended RBF SVM reaches 76.6%
@@ -90,7 +91,7 @@ The Python and Go backends are containerised. The frontend still runs locally wi
    git lfs install
    git lfs pull
    ```
-   The trained models in `ml/model` are Git LFS objects. The Python image build fails early with a clear message if they were not fetched.
+   The trained models in `backend-python/ml_models` are Git LFS objects. The Python image build fails early with a clear message if they were not fetched.
 
 2. **Start both backends**
    ```bash
@@ -155,8 +156,7 @@ When running with Docker, put these in a root `.env` file (git-ignored); Compose
 
 - `AMBATUCODE_VOICE_SCRIPT` — comma-separated labels the Go stub cycles through.
 - `AMBATUCODE_COMMAND_MAP` — override the command map path.
-- `AMBATUCODE_CONFIDENCE_THRESHOLD` — override the action-mapping threshold for the Go stub (default `0.75`) and the trained Python models (default from `ml/model/labels.json`, `0.525`). Docker Compose and the local `.env` use `0.45` for a more responsive demo; raise it back to `0.525` for stricter evaluation.
-- `GEMINI_API_KEY` — optional; only needed by the legacy agent endpoints.
+- `AMBATUCODE_CONFIDENCE_THRESHOLD` — override the action-mapping threshold for the Go stub (default `0.75`) and the trained Python models (default from `backend-python/ml_models/labels.json`, `0.525`). Docker Compose and the local `.env` use `0.45` for a more responsive demo; raise it back to `0.525` for stricter evaluation.
 - `NEXT_PUBLIC_MODEL_API_URL` — Python model API origin (default `http://127.0.0.1:8000`).
 - `NEXT_PUBLIC_MODEL_WS_URL` — Python model WebSocket URL (default `ws://127.0.0.1:8000/api/voice/stream`).
 - `NEXT_PUBLIC_VOICE_WS_URL` — Go stub WebSocket URL (default `ws://127.0.0.1:3002/ws/voice`).
@@ -166,11 +166,10 @@ For example:
 ```dotenv
 # .env at the repository root, read by docker compose
 AMBATUCODE_CONFIDENCE_THRESHOLD=0.45
-# GEMINI_API_KEY=...
 ```
 
 ---
 
 ## Project Scope
 
-This build focuses on speech recognition and voice-driven editing. The AI chat panel, focus mode, and accessibility/customisation settings from earlier iterations have been removed. The trained model package in `ml/` is integrated with the Python push-to-talk/streaming pipeline and the selectable Voice Models UI.
+This build focuses on speech recognition and voice-driven editing. The Gemini/LLM agent, AI chat panel, memory/wellbeing features, focus mode, and accessibility/customisation settings from earlier iterations have been removed. The trained model package in `backend-python/ml_models/` is integrated with the Python push-to-talk/streaming pipeline and the selectable Voice Models UI.
