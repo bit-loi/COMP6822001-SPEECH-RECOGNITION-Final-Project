@@ -69,6 +69,18 @@ def test_predict_raw_pcm(client, golden_wav):
     assert response.json()["model"] == "svm"
 
 
+def test_predict_defaults_to_random_forest(client, golden_wav):
+    response = client.post(
+        "/api/models/predict",
+        content=_wav_bytes(golden_wav),
+        headers={"Content-Type": "audio/wav"},
+    )
+    assert response.status_code == 200
+    body = response.json()
+    assert body["model"] == "random_forest"
+    assert body["threshold"] == pytest.approx(0.26)
+
+
 def test_unknown_model_is_rejected(client, golden_wav):
     response = client.post(
         "/api/models/predict?model=does-not-exist",
@@ -76,6 +88,17 @@ def test_unknown_model_is_rejected(client, golden_wav):
         headers={"Content-Type": "audio/wav"},
     )
     assert response.status_code == 404
+
+
+@pytest.mark.parametrize(
+    "path", ["/ws/models/live", "/api/voice/stream"]
+)
+def test_live_socket_defaults_to_random_forest(client, path):
+    with client.websocket_connect(path) as websocket:
+        ready = websocket.receive_json()
+    assert ready["type"] == "ready"
+    assert ready["model"] == "random_forest"
+    assert ready["confidence_threshold"] == pytest.approx(0.26)
 
 
 @pytest.mark.parametrize(

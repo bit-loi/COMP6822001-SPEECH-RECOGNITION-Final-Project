@@ -91,11 +91,17 @@ async def list_models() -> Dict[str, Any]:
 @router.post("/api/models/predict")
 async def predict_audio(
     request: Request,
-    model: str = Query("svm", description="Model id from GET /api/models"),
+    model: str = Query("random_forest", description="Model id from GET /api/models"),
 ) -> Dict[str, Any]:
     registry = get_registry()
-    if model not in {entry["id"] for entry in registry.catalog()}:
+    catalog = {entry["id"]: entry for entry in registry.catalog()}
+    if model not in catalog:
         raise HTTPException(status_code=404, detail=f"unknown model: {model}")
+    if not catalog[model].get("available"):
+        raise HTTPException(
+            status_code=400,
+            detail=f"model {model} is disabled: {catalog[model].get('error')}",
+        )
 
     body = await request.body()
     samples = _decode_body(body, request.headers.get("content-type", ""))
@@ -111,13 +117,23 @@ async def predict_audio(
 
 @router.websocket("/ws/models/live")
 @router.websocket("/api/voice/stream")
-async def live_models_socket(websocket: WebSocket, model: str = Query("svm")) -> None:
+async def live_models_socket(websocket: WebSocket, model: str = Query("random_forest")) -> None:
     registry = get_registry()
     catalog = {entry["id"]: entry for entry in registry.catalog()}
     if model not in catalog:
         await websocket.accept()
         await websocket.send_json(
             {"type": "error", "message": f"unknown model: {model}"}
+        )
+        await websocket.close()
+        return
+    if not catalog[model].get("available"):
+        await websocket.accept()
+        await websocket.send_json(
+            {
+                "type": "error",
+                "message": f"model {model} is disabled: {catalog[model].get('error')}",
+            }
         )
         await websocket.close()
         return

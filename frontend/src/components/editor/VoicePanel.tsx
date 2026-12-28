@@ -177,6 +177,14 @@ export const VoicePanel: React.FC<VoicePanelProps> = ({ onAction }) => {
   const recordingRef = useRef(false);
   const onActionRef = useRef(onAction);
   const catalogInitializedRef = useRef(false);
+  const processingTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const clearProcessingTimer = useCallback(() => {
+    if (processingTimerRef.current) {
+      clearTimeout(processingTimerRef.current);
+      processingTimerRef.current = null;
+    }
+  }, []);
 
   useEffect(() => {
     onActionRef.current = onAction;
@@ -252,7 +260,9 @@ export const VoicePanel: React.FC<VoicePanelProps> = ({ onAction }) => {
 
       socket.onopen = () => {
         if (disposed) return;
-        setConnection('online');
+        // The engine becomes usable only after its `ready` message: the
+        // server may still be loading the model when the socket opens.
+        setConnection('connecting');
         setError(null);
       };
 
@@ -270,6 +280,7 @@ export const VoicePanel: React.FC<VoicePanelProps> = ({ onAction }) => {
           } & VoiceResult;
 
           if (data.type === 'ready') {
+            clearProcessingTimer();
             setConnection('online');
             setReadyInfo({
               model: data.model,
@@ -286,18 +297,21 @@ export const VoicePanel: React.FC<VoicePanelProps> = ({ onAction }) => {
           }
 
           if (data.type === 'no_speech') {
+            clearProcessingTimer();
             setNotice(data.message ?? 'No speech detected. Try again.');
             setCaptureState('idle');
             return;
           }
 
           if (data.type === 'error') {
+            clearProcessingTimer();
             setError(data.message ?? 'Voice engine error');
             setCaptureState(recordingRef.current ? 'listening' : 'idle');
             return;
           }
 
           if (data.type === 'result') {
+            clearProcessingTimer();
             setResult({ data, source: 'live' });
             setNotice(null);
             setCaptureState(recordingRef.current ? 'listening' : 'idle');
@@ -315,6 +329,7 @@ export const VoicePanel: React.FC<VoicePanelProps> = ({ onAction }) => {
 
       socket.onclose = () => {
         if (disposed) return;
+        clearProcessingTimer();
         releaseAudio();
         setConnection('offline');
         setCaptureState('idle');
@@ -327,11 +342,12 @@ export const VoicePanel: React.FC<VoicePanelProps> = ({ onAction }) => {
     return () => {
       disposed = true;
       if (reconnectTimer) clearTimeout(reconnectTimer);
+      clearProcessingTimer();
       releaseAudio();
       socketRef.current?.close();
       socketRef.current = null;
     };
-  }, [selectedModelId, releaseAudio]);
+  }, [selectedModelId, releaseAudio, clearProcessingTimer]);
 
   const startListening = async () => {
     const socket = socketRef.current;
@@ -444,10 +460,16 @@ export const VoicePanel: React.FC<VoicePanelProps> = ({ onAction }) => {
     if (socket?.readyState === WebSocket.OPEN) {
       socket.send(JSON.stringify({ type: 'flush' }));
       setCaptureState('processing');
+      clearProcessingTimer();
+      processingTimerRef.current = setTimeout(() => {
+        processingTimerRef.current = null;
+        setCaptureState('idle');
+        setNotice('The model did not respond. Tap the mic and try again.');
+      }, 15000);
     } else {
       setCaptureState('idle');
     }
-  }, [releaseAudio]);
+  }, [releaseAudio, clearProcessingTimer]);
 
   const toggleMic = () => {
     if (captureState === 'listening') {

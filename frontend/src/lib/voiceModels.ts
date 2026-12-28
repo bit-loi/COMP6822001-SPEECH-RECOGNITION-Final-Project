@@ -61,7 +61,7 @@ export const STUB_MODEL: VoiceModelInfo = {
   input: 'none',
   available: true,
   feature_dim: 78,
-  // ml_models/labels.json is the single source of truth for the threshold.
+  // Same threshold as the backend default model (calibration_all_models.csv).
   threshold: 0.26,
   labels: 37,
   metrics: {},
@@ -75,7 +75,7 @@ export const FALLBACK_MODELS: VoiceModelInfo[] = [
     input: 'pooled',
     available: true,
     feature_dim: 273,
-    threshold: 0.26,
+    threshold: 0.513,
     labels: 27,
     metrics: {
       val_macro_f1: 0.7818,
@@ -113,7 +113,7 @@ export const FALLBACK_MODELS: VoiceModelInfo[] = [
     input: 'pooled',
     available: true,
     feature_dim: 273,
-    threshold: 0.26,
+    threshold: 0.459,
     labels: 27,
     metrics: {
       val_macro_f1: 0.7077,
@@ -132,7 +132,7 @@ export const FALLBACK_MODELS: VoiceModelInfo[] = [
     experimental: true,
     available: true,
     feature_dim: 273,
-    threshold: 0.26,
+    threshold: 0.791,
     labels: 27,
     metrics: {
       val_macro_f1: 0.6737,
@@ -151,7 +151,7 @@ export const FALLBACK_MODELS: VoiceModelInfo[] = [
     experimental: true,
     available: true,
     feature_dim: 273,
-    threshold: 0.26,
+    threshold: 0.143,
     labels: 27,
     metrics: {
       val_macro_f1: 0.1731,

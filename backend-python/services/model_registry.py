@@ -86,6 +86,8 @@ _COMPARISON_KEYS = {
     "dtw": "DTW templates",
 }
 
+DEFAULT_MODEL_ID = "random_forest"
+
 
 def _softmax(scores: np.ndarray) -> np.ndarray:
     values = np.asarray(scores, dtype=np.float64).reshape(-1)
@@ -297,16 +299,11 @@ class ModelRegistry:
         with open(self.labels_path, "r", encoding="utf-8") as handle:
             label_config = json.load(handle)
         self.labels: Tuple[str, ...] = tuple(label_config["classes"])
-        # labels.json is the single source of truth for the threshold.  No
-        # environment variable may override it: AMBATUCODE_CONFIDENCE_THRESHOLD
-        # was deliberately removed from this path (see STEP 3 of the
-        # integration; the demo override used to bypass the trained value).
-        self.threshold = float(label_config.get("confidence_threshold", 0.525))
-        if not 0.0 <= self.threshold <= 1.0:
-            raise ValueError(
-                "confidence_threshold from labels.json must be within [0, 1], "
-                f"got {self.threshold}"
-            )
+        # Each model uses its own softmax operating point from
+        # calibration_all_models.csv.  A model without a valid threshold is
+        # disabled.  No environment variable may override these values.
+        self.thresholds: Dict[str, Optional[float]] = self._load_thresholds()
+        self.threshold: Optional[float] = self.thresholds.get(DEFAULT_MODEL_ID)
         # Decision rule straight from labels.json; applied by _decide().
         self.method = str(label_config.get("method", "softmax")).lower()
         self.score_transform = label_config.get("score_transform")
@@ -340,6 +337,30 @@ class ModelRegistry:
     # ------------------------------------------------------------------
     # Catalog
     # ------------------------------------------------------------------
+    def _load_thresholds(self) -> Dict[str, Optional[float]]:
+        """Per-model thresholds from calibration_all_models.csv (softmax rows)."""
+        path = self.report_dir / "calibration_all_models.csv"
+        valid: Dict[str, float] = {}
+        if path.exists():
+            with open(path, "r", encoding="utf-8", newline="") as handle:
+                for row in csv.DictReader(handle):
+                    if (row.get("method") or "").strip().lower() != "softmax":
+                        continue
+                    name = (row.get("model") or "").strip()
+                    try:
+                        value = float(row["threshold"])
+                    except (KeyError, TypeError, ValueError):
+                        continue
+                    if 0.0 <= value <= 1.0:
+                        valid[name] = value
+        return {
+            model_id: valid.get(_COMPARISON_KEYS[model_id])
+            for model_id in _MODEL_META
+        }
+
+    def threshold_for(self, model_id: str) -> Optional[float]:
+        return self.thresholds.get(model_id)
+
     def _load_metrics(self) -> Dict[str, Dict[str, Any]]:
         path = self.report_dir / "model_comparison.csv"
         if not path.exists():
@@ -382,16 +403,25 @@ class ModelRegistry:
                     except ValueError:
                         pass
 
+            threshold = self.thresholds.get(model_id)
+            error = self._load_errors.get(model_id)
+            if threshold is None:
+                error = (
+                    "disabled: no valid softmax threshold in "
+                    "calibration_all_models.csv"
+                )
             catalog.append(
                 {
                     "id": model_id,
                     **meta,
-                    "available": self._artifact_available(model_id),
+                    "available": (
+                        self._artifact_available(model_id) and threshold is not None
+                    ),
                     "feature_dim": POOLED_DIM,
-                    "threshold": self.threshold,
+                    "threshold": threshold,
                     "labels": len(self.labels),
                     "metrics": metrics,
-                    "error": self._load_errors.get(model_id),
+                    "error": error,
                 }
             )
         return catalog
@@ -467,17 +497,22 @@ class ModelRegistry:
         return _SvmJoblibRunner(model, scaler, self.labels)
 
     def _load_random_forest(self) -> _Runner:
+        # The ONNX export is a 135 MB TreeEnsemble and takes several minutes
+        # to initialise in onnxruntime 1.32.  The joblib artifact returns the
+        # same probabilities and loads in seconds, so it is the default; keep
+        # ONNX as a fallback when the joblib file is missing.
+        joblib_path = self.model_dir / "random_forest.joblib"
+        if joblib_path.exists():
+            return _ProbaRunner(
+                "Random Forest",
+                joblib.load(joblib_path),
+                joblib.load(self.model_dir / "scaler.joblib"),
+                self.labels,
+            )
         if (self.model_dir / "model.onnx").exists():
-            try:
-                return self._load_onnx()
-            except Exception:
-                # Fall through to the joblib artifact; ONNX Runtime is optional.
-                pass
-        return _ProbaRunner(
-            "Random Forest",
-            joblib.load(self.model_dir / "random_forest.joblib"),
-            joblib.load(self.model_dir / "scaler.joblib"),
-            self.labels,
+            return self._load_onnx()
+        raise FileNotFoundError(
+            "random_forest.joblib and model.onnx are both missing"
         )
 
     def _load_gmm_hmm(self) -> _Runner:
@@ -535,10 +570,15 @@ class ModelRegistry:
     # Prediction
     # ------------------------------------------------------------------
     def _mapper(self, model_id: str) -> CommandMapper:
-        # labels.json holds the trained threshold (0.26 for the deployed
-        # model); the legacy stub map's 0.75 never overrides it on this path.
+        # Each model uses its own calibrated softmax threshold; the legacy
+        # stub map's 0.75 never overrides it on this path.
+        threshold = self.thresholds.get(model_id)
+        if threshold is None:
+            raise ValueError(
+                f"model {model_id!r} is disabled: no valid softmax threshold"
+            )
         return CommandMapper.from_file(
-            self.command_map_path, confidence_threshold=self.threshold
+            self.command_map_path, confidence_threshold=threshold
         )
 
     def predict(
@@ -547,6 +587,11 @@ class ModelRegistry:
         """Classify one raw waveform and return the API response payload."""
         if model_id not in _MODEL_META:
             raise ValueError(f"unknown model: {model_id!r}")
+        threshold = self.thresholds.get(model_id)
+        if threshold is None:
+            raise ValueError(
+                f"model {model_id!r} is disabled: no valid softmax threshold"
+            )
 
         feature_start = time.perf_counter()
         prepared = prepare_clip(samples)
@@ -589,7 +634,7 @@ class ModelRegistry:
             "inference_ms": round(output.inference_ms, 3),
             "feature_ms": round(feature_ms, 3),
             "e2e_ms": round(feature_ms + output.inference_ms, 3),
-            "threshold": self.threshold,
+            "threshold": threshold,
             "reason": mapping.reason,
             "action": mapping.action.model_dump() if mapping.action else None,
         }
@@ -600,6 +645,11 @@ class ModelRegistry:
         """Classify an already-computed 273-dim vector (tests/diagnostics)."""
         if model_id not in _MODEL_META:
             raise ValueError(f"unknown model: {model_id!r}")
+        threshold = self.thresholds.get(model_id)
+        if threshold is None:
+            raise ValueError(
+                f"model {model_id!r} is disabled: no valid softmax threshold"
+            )
         runner = self.get_runner(model_id)
         # Sequence models need the frames; this helper is only meaningful for
         # pooled models.  Build a synthetic one-frame sequence as a guard.
@@ -631,7 +681,7 @@ class ModelRegistry:
             "confidence": output.confidence,
             "top_k": [entry.model_dump() for entry in output.top_k],
             "inference_ms": round(output.inference_ms, 3),
-            "threshold": self.threshold,
+            "threshold": threshold,
             "reason": mapping.reason,
             "action": mapping.action.model_dump() if mapping.action else None,
         }

@@ -6,7 +6,7 @@ import joblib
 import numpy as np
 import pytest
 
-from services.model_registry import get_registry
+from services.model_registry import ModelRegistry, get_registry
 
 GOLDEN = Path(__file__).resolve().parent / "data" / "golden_vectors.npz"
 
@@ -25,10 +25,34 @@ def test_catalog_contains_the_expected_models(registry):
     assert catalog["random_forest"]["recommended"] is True
     assert not catalog["svm"].get("recommended")
     assert catalog["svm"]["feature_dim"] == 273
-    # Threshold comes from ml_models/labels.json, never from an env override.
-    assert catalog["svm"]["threshold"] == pytest.approx(0.26)
+    # Each model keeps its own softmax threshold from calibration_all_models.csv.
+    assert catalog["svm"]["threshold"] == pytest.approx(0.513)
     assert catalog["random_forest"]["threshold"] == pytest.approx(0.26)
+    assert catalog["knn"]["threshold"] == pytest.approx(0.459)
+    assert catalog["gmm_hmm"]["threshold"] == pytest.approx(0.791)
+    assert catalog["dtw"]["threshold"] == pytest.approx(0.143)
     assert catalog["svm"]["metrics"]["test_accuracy"] > 0.7
+
+
+def test_model_without_valid_threshold_is_disabled(tmp_path):
+    calibration = Path(__file__).resolve().parents[1] / "ml_models" / "calibration_all_models.csv"
+    rows = calibration.read_text(encoding="utf-8").splitlines()
+    broken = []
+    for row in rows:
+        if row.startswith("SVM (RBF),softmax"):
+            parts = row.split(",")
+            parts[2] = "1.5"
+            row = ",".join(parts)
+        broken.append(row)
+    (tmp_path / "calibration_all_models.csv").write_text(
+        "\n".join(broken) + "\n", encoding="utf-8"
+    )
+    registry = ModelRegistry(report_dir=tmp_path)
+    catalog = {entry["id"]: entry for entry in registry.catalog()}
+    assert catalog["svm"]["threshold"] is None
+    assert catalog["svm"]["available"] is False
+    assert catalog["random_forest"]["threshold"] == pytest.approx(0.26)
+    assert catalog["random_forest"]["available"] is True
 
 
 @pytest.mark.parametrize("model_id", MODEL_IDS)
