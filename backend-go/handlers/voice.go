@@ -16,7 +16,7 @@ import (
 // classifier and command mapper, and answers with JSON text messages:
 //
 //	{"type":"ready","sample_rate":16000,"format":"pcm_s16le","frame_ms":10,
-//	 "feature_dim":78,"confidence_threshold":0.75}
+//	 "feature_dim":78,"confidence_threshold":0.26}
 //	{"type":"speech_start"}
 //	{"type":"result","label":"go","confidence":0.93,
 //	 "top_k":[{"label":"go","confidence":0.93}],"inference_ms":0.5,

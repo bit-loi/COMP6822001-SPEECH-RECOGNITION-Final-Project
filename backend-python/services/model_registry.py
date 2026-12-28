@@ -13,7 +13,6 @@ from __future__ import annotations
 import csv
 import json
 import math
-import os
 import threading
 import time
 from pathlib import Path
@@ -34,9 +33,9 @@ BACKEND_DIR = Path(__file__).resolve().parents[1]
 ROOT = BACKEND_DIR.parent
 # The deployable artifacts live inside the backend so it runs on its own.
 DEFAULT_MODEL_DIR = BACKEND_DIR / "ml_models"
-# Evaluation reports stay in ml/reports. They only feed the catalog metrics
-# and are optional: a missing report leaves the metrics empty.
-DEFAULT_REPORT_DIR = ROOT / "ml" / "reports"
+# Evaluation reports ship next to the artifacts (ml_models/model_comparison.csv
+# since the ml/reports directory was folded into ml_models/). They only feed
+# the catalog metrics and are optional: a missing report leaves metrics empty.
 DEFAULT_LABELS_PATH = DEFAULT_MODEL_DIR / "labels.json"
 DEFAULT_COMMAND_MAP_PATH = (
     Path(__file__).resolve().with_name("command_map.json")
@@ -50,12 +49,15 @@ _MODEL_META: Dict[str, Dict[str, Any]] = {
         "name": "SVM (RBF)",
         "description": "Best validation macro-F1; 273-dim pooled MFCC input.",
         "input": "pooled",
-        "recommended": True,
     },
     "random_forest": {
         "name": "Random Forest",
-        "description": "Fast tree ensemble; slightly lower accuracy than SVM.",
+        "description": (
+            "Fast tree ensemble; the deployed model.onnx export and the "
+            "training notebook's selected model (BEST)."
+        ),
         "input": "pooled",
+        "recommended": True,
     },
     "knn": {
         "name": "k-NN",
@@ -128,29 +130,50 @@ class _Runner:
         raise NotImplementedError
 
 
-class _SvmOnnxRunner(_Runner):
-    name = "SVM (RBF, ONNX)"
+class _OnnxRunner(_Runner):
+    """Runs ``model.onnx`` (the deployed Random Forest export).
+
+    The graph has two outputs: #1 ``label`` (int64, from sklearn's own
+    prediction) and #2 ``probabilities`` (the 27-class score vector).  The
+    serving contract uses output #2 only — never the label output — because
+    the decision rule in labels.json takes ``argmax(scores)`` itself.
+    """
+
+    name = "Random Forest (ONNX)"
 
     def __init__(self, session: Any, labels: Sequence[str]):
         self._session = session
         self._input = session.get_inputs()[0].name
         self._labels = tuple(labels)
+        outputs = session.get_outputs()
+        by_name = {output.name: index for index, output in enumerate(outputs)}
+        # Prefer the named score output; fall back to the contract's
+        # "output #2" position (index 1).
+        self._scores_index = by_name.get("probabilities", 1)
+        if self._scores_index >= len(outputs):
+            raise ValueError("model.onnx has no score output (expected output #2)")
 
     def predict(self, sequence: np.ndarray, pooled: np.ndarray):
         start = time.perf_counter()
         outputs = self._session.run(None, {self._input: pooled.reshape(1, -1)})
-        # The ONNX graph exposes the raw SVM decision scores as output #2.
-        # (The output is named "probabilities" but is not normalised.)
-        scores = np.asarray(outputs[1], dtype=np.float64).reshape(-1)
+        scores = np.asarray(
+            outputs[self._scores_index], dtype=np.float64
+        ).reshape(-1)
         if scores.size != len(self._labels):
             raise ValueError(
                 f"ONNX model returned {scores.size} scores, expected {len(self._labels)}"
             )
-        probs = _softmax(scores * 0.6309573444801936)
-        return probs, (time.perf_counter() - start) * 1000.0
+        return scores, (time.perf_counter() - start) * 1000.0
 
 
 class _SvmJoblibRunner(_Runner):
+    """SVM fallback used only when model.onnx cannot run.
+
+    The legacy 0.630957 scale is the softmax temperature the SVM was
+    calibrated with at training time; labels.json records the decision rule
+    for the deployed Random Forest export, not for this fallback.
+    """
+
     name = "SVM (RBF, joblib)"
 
     def __init__(self, model: Any, scaler: Any, labels: Sequence[str]):
@@ -258,33 +281,51 @@ class ModelRegistry:
     def __init__(
         self,
         model_dir: Path = DEFAULT_MODEL_DIR,
-        report_dir: Path = DEFAULT_REPORT_DIR,
+        report_dir: Optional[Path] = None,
         labels_path: Path = DEFAULT_LABELS_PATH,
         command_map_path: Path = DEFAULT_COMMAND_MAP_PATH,
     ):
         self.model_dir = Path(model_dir)
-        self.report_dir = Path(report_dir)
+        # model_comparison.csv ships next to the artifacts (ml_models/); a
+        # report_dir argument is only used by tests that point elsewhere.
+        self.report_dir = (
+            Path(report_dir) if report_dir is not None else self.model_dir
+        )
         self.labels_path = Path(labels_path)
         self.command_map_path = Path(command_map_path)
 
         with open(self.labels_path, "r", encoding="utf-8") as handle:
             label_config = json.load(handle)
         self.labels: Tuple[str, ...] = tuple(label_config["classes"])
+        # labels.json is the single source of truth for the threshold.  No
+        # environment variable may override it: AMBATUCODE_CONFIDENCE_THRESHOLD
+        # was deliberately removed from this path (see STEP 3 of the
+        # integration; the demo override used to bypass the trained value).
         self.threshold = float(label_config.get("confidence_threshold", 0.525))
-        # Optional demo override. The trained default (0.525) is tuned for
-        # false-trigger control; lowering it makes editor actions fire more
-        # often while demoing. Only applies when explicitly set.
-        override = os.environ.get("AMBATUCODE_CONFIDENCE_THRESHOLD", "").strip()
-        if override:
-            self.threshold = float(override)
-            if not 0.0 <= self.threshold <= 1.0:
-                raise ValueError(
-                    "AMBATUCODE_CONFIDENCE_THRESHOLD must be within [0, 1], "
-                    f"got {self.threshold}"
-                )
-        self.score_scale = float(
-            label_config.get("score_scale", 0.6309573444801936)
+        if not 0.0 <= self.threshold <= 1.0:
+            raise ValueError(
+                "confidence_threshold from labels.json must be within [0, 1], "
+                f"got {self.threshold}"
+            )
+        # Decision rule straight from labels.json; applied by _decide().
+        self.method = str(label_config.get("method", "softmax")).lower()
+        self.score_transform = label_config.get("score_transform")
+        raw_scale = label_config.get("score_scale")
+        self.score_scale = float(raw_scale) if raw_scale is not None else None
+        self.scores_are_probabilities = bool(
+            label_config.get("scores_are_probabilities", False)
         )
+        self._coef = (
+            np.asarray(label_config["coef"], dtype=np.float64)
+            if label_config.get("coef") is not None
+            else None
+        )
+        self._intercept = (
+            np.asarray(label_config["intercept"], dtype=np.float64)
+            if label_config.get("intercept") is not None
+            else None
+        )
+        self._validate_decision_rule()
 
         self._runners: Dict[str, _Runner] = {}
         self._load_errors: Dict[str, str] = {}
@@ -310,7 +351,10 @@ class ModelRegistry:
         if model_id == "svm":
             return (self.model_dir / "svm.joblib").exists()
         if model_id == "random_forest":
-            return (self.model_dir / "random_forest.joblib").exists()
+            # The deployed export lives beside the joblib artifact.
+            return (self.model_dir / "model.onnx").exists() or (
+                self.model_dir / "random_forest.joblib"
+            ).exists()
         if model_id == "knn":
             return (self.model_dir / "knn.joblib").exists()
         if model_id == "gmm_hmm":
@@ -356,25 +400,85 @@ class ModelRegistry:
         return [dict(entry) for entry in self._catalog]
 
     # ------------------------------------------------------------------
+    # Decision rule (ml_models/labels.json)
+    # ------------------------------------------------------------------
+    def _validate_decision_rule(self) -> None:
+        if self.method not in ("softmax", "logistic"):
+            raise ValueError(f"unsupported decision method: {self.method!r}")
+        if self.method == "logistic":
+            if self._coef is None or self._intercept is None:
+                raise ValueError(
+                    "method=logistic requires coef and intercept in labels.json"
+                )
+            return
+        if not self.scores_are_probabilities and self.score_scale is None:
+            raise ValueError(
+                "method=softmax requires score_scale or scores_are_probabilities "
+                "in labels.json"
+            )
+
+    def _decide(self, scores: np.ndarray) -> Tuple[np.ndarray, int]:
+        """Apply the labels.json decision rule to one score vector.
+
+        Returns ``(confidence, label_index)`` where ``confidence[i]`` is the
+        reported confidence for class ``i`` and ``label_index`` is
+        ``argmax(scores)`` — the label comes from the score vector, never from
+        a separate label output and never from ``argmax(p)``.
+        """
+        scores = np.asarray(scores, dtype=np.float64).reshape(-1)
+        if scores.size != len(self.labels):
+            raise ValueError(
+                f"expected {len(self.labels)} scores, got {scores.size}"
+            )
+        label_index = int(np.argmax(scores))
+
+        if self.method == "logistic":
+            # score_transform applies to the calibration input only.
+            s = scores
+            if self.score_transform == "log(score + 1e-6)":
+                s = np.log(scores + 1e-6)
+            z = self._coef @ s + self._intercept
+            return _softmax(z), label_index
+
+        # method == "softmax": the score vector itself when the model already
+        # emits probabilities (model.onnx / predict_proba), otherwise
+        # softmax(scores * score_scale).
+        if self.scores_are_probabilities:
+            return scores, label_index
+        return _softmax(scores * float(self.score_scale)), label_index
+
+    # ------------------------------------------------------------------
     # Loading
     # ------------------------------------------------------------------
+    def _load_onnx(self) -> _Runner:
+        """Load ``model.onnx`` — the deployed Random Forest export (BEST)."""
+        import onnxruntime as ort
+
+        session = ort.InferenceSession(
+            str(self.model_dir / "model.onnx"), providers=["CPUExecutionProvider"]
+        )
+        return _OnnxRunner(session, self.labels)
+
     def _load_svm(self) -> _Runner:
-        onnx_path = self.model_dir / "model.onnx"
-        if onnx_path.exists():
-            try:
-                import onnxruntime as ort
-
-                session = ort.InferenceSession(
-                    str(onnx_path), providers=["CPUExecutionProvider"]
-                )
-                return _SvmOnnxRunner(session, self.labels)
-            except Exception:
-                # Fall through to the joblib artifact; ONNX Runtime is optional.
-                pass
-
+        # The SVM ships as joblib only: model.onnx is the Random Forest
+        # export, so the ONNX path lives under _load_random_forest().
         model = joblib.load(self.model_dir / "svm.joblib")
         scaler = joblib.load(self.model_dir / "scaler.joblib")
         return _SvmJoblibRunner(model, scaler, self.labels)
+
+    def _load_random_forest(self) -> _Runner:
+        if (self.model_dir / "model.onnx").exists():
+            try:
+                return self._load_onnx()
+            except Exception:
+                # Fall through to the joblib artifact; ONNX Runtime is optional.
+                pass
+        return _ProbaRunner(
+            "Random Forest",
+            joblib.load(self.model_dir / "random_forest.joblib"),
+            joblib.load(self.model_dir / "scaler.joblib"),
+            self.labels,
+        )
 
     def _load_gmm_hmm(self) -> _Runner:
         models = joblib.load(self.model_dir / "gmm_hmm.joblib")
@@ -396,12 +500,7 @@ class ModelRegistry:
         if model_id == "svm":
             return self._load_svm()
         if model_id == "random_forest":
-            return _ProbaRunner(
-                "Random Forest",
-                joblib.load(self.model_dir / "random_forest.joblib"),
-                joblib.load(self.model_dir / "scaler.joblib"),
-                self.labels,
-            )
+            return self._load_random_forest()
         if model_id == "knn":
             return _ProbaRunner(
                 "k-NN",
@@ -436,11 +535,10 @@ class ModelRegistry:
     # Prediction
     # ------------------------------------------------------------------
     def _mapper(self, model_id: str) -> CommandMapper:
-        # The trained artifacts use the threshold recorded in labels.json
-        # (0.525 by default); the legacy stub uses command_map.json's 0.75.
-        threshold = self.threshold if model_id in _MODEL_META else 0.75
+        # labels.json holds the trained threshold (0.26 for the deployed
+        # model); the legacy stub map's 0.75 never overrides it on this path.
         return CommandMapper.from_file(
-            self.command_map_path, confidence_threshold=threshold
+            self.command_map_path, confidence_threshold=self.threshold
         )
 
     def predict(
@@ -457,13 +555,19 @@ class ModelRegistry:
 
         runner = self.get_runner(model_id)
         with self._predict_lock:
-            probs, inference_ms = runner.predict(sequence, pooled)
+            scores, inference_ms = runner.predict(sequence, pooled)
 
-        order = np.argsort(probs)[::-1][:TOP_K]
+        # labels.json decision rule: label = argmax(scores), confidence from
+        # the rule (raw probability for the deployed model), top_k ranked by
+        # the score vector with a stable sort so its head is the label.
+        confidence, _ = self._decide(scores)
+        order = np.argsort(-np.asarray(scores, dtype=np.float64), kind="stable")[
+            :TOP_K
+        ]
         top_k = [
             TopKEntry(
                 label=self.labels[int(index)],
-                confidence=float(max(0.0, min(1.0, probs[int(index)]))),
+                confidence=float(max(0.0, min(1.0, confidence[int(index)]))),
             )
             for index in order
         ]
@@ -500,12 +604,15 @@ class ModelRegistry:
         # Sequence models need the frames; this helper is only meaningful for
         # pooled models.  Build a synthetic one-frame sequence as a guard.
         dummy_sequence = np.zeros((98, 39), dtype=np.float32)
-        probs, inference_ms = runner.predict(dummy_sequence, pooled)
-        order = np.argsort(probs)[::-1][:TOP_K]
+        scores, inference_ms = runner.predict(dummy_sequence, pooled)
+        confidence, _ = self._decide(scores)
+        order = np.argsort(-np.asarray(scores, dtype=np.float64), kind="stable")[
+            :TOP_K
+        ]
         top_k = [
             TopKEntry(
                 label=self.labels[int(index)],
-                confidence=float(max(0.0, min(1.0, probs[int(index)]))),
+                confidence=float(max(0.0, min(1.0, confidence[int(index)]))),
             )
             for index in order
         ]

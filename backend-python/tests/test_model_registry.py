@@ -21,9 +21,13 @@ def registry():
 def test_catalog_contains_the_expected_models(registry):
     catalog = {entry["id"]: entry for entry in registry.catalog()}
     assert set(MODEL_IDS) <= set(catalog)
-    assert catalog["svm"]["recommended"] is True
+    # model.onnx (the deployed Random Forest export) is the recommended one.
+    assert catalog["random_forest"]["recommended"] is True
+    assert not catalog["svm"].get("recommended")
     assert catalog["svm"]["feature_dim"] == 273
-    assert catalog["svm"]["threshold"] == pytest.approx(0.525)
+    # Threshold comes from ml_models/labels.json, never from an env override.
+    assert catalog["svm"]["threshold"] == pytest.approx(0.26)
+    assert catalog["random_forest"]["threshold"] == pytest.approx(0.26)
     assert catalog["svm"]["metrics"]["test_accuracy"] > 0.7
 
 

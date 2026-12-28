@@ -30,38 +30,40 @@
   ],
   "silence_id": 25,
   "unknown_id": 26,
-  "confidence_threshold": 0.525,
-  "score_scale": 0.6309573444801936,
-  "scores_are_probabilities": false,
+  "confidence_threshold": 0.26,
+  "score_scale": null,
+  "scores_are_probabilities": true,
   "decision_rule": "label = argmax(scores) of the model's score vector (ONNX output #2), NOT the ONNX label output; confidence = softmax(scores * score_scale), or the scores themselves when scores_are_probabilities",
   "operating_points": [
     {
       "target_false_trigger (val)": 0.01,
-      "threshold": 0.575,
-      "command_recall": 0.0117,
-      "wrong_command": 0.0081,
-      "false_trigger": 0.0083
+      "threshold": 0.512,
+      "command_recall": 0.2165,
+      "wrong_command": 0.0009,
+      "false_trigger": 0.0056
     },
     {
       "target_false_trigger (val)": 0.02,
-      "threshold": 0.55,
-      "command_recall": 0.0273,
-      "wrong_command": 0.0154,
-      "false_trigger": 0.0139
+      "threshold": 0.365,
+      "command_recall": 0.3875,
+      "wrong_command": 0.0083,
+      "false_trigger": 0.0194
     },
     {
       "target_false_trigger (val)": 0.05,
-      "threshold": 0.525,
-      "command_recall": 0.0685,
-      "wrong_command": 0.0314,
-      "false_trigger": 0.0292
+      "threshold": 0.26,
+      "command_recall": 0.5431,
+      "wrong_command": 0.0388,
+      "false_trigger": 0.0569
     },
     {
       "target_false_trigger (val)": 0.1,
-      "threshold": 0.5,
-      "command_recall": 0.1634,
-      "wrong_command": 0.0558,
-      "false_trigger": 0.0653
+      "threshold": 0.212,
+      "command_recall": 0.6122,
+      "wrong_command": 0.073,
+      "false_trigger": 0.1028
     }
-  ]
+  ],
+  "method": "softmax",
+  "score_transform": "log(score + 1e-6)"
 }

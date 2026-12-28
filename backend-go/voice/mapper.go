@@ -7,8 +7,6 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
-	"strconv"
-	"strings"
 )
 
 // The mapper mirrors backend-python/services/command_mapper.py and reads the
@@ -16,16 +14,20 @@ import (
 // keyword -> editor action table.
 
 const (
-	// DefaultConfidenceThreshold is used when neither the caller, the
-	// environment nor the map file sets one.
+	// DefaultConfidenceThreshold is used when neither the caller nor the
+	// map file sets one and ml_models/labels.json cannot be found.
 	DefaultConfidenceThreshold = 0.75
 
-	thresholdEnvVar  = "AMBATUCODE_CONFIDENCE_THRESHOLD"
 	commandMapEnvVar = "AMBATUCODE_COMMAND_MAP"
 
 	// defaultMapRelativePath is resolved from the process or executable
 	// directory by walking up towards the repository root.
 	defaultMapRelativePath = "backend-python/services/command_map.json"
+
+	// defaultLabelsRelativePath is ml_models/labels.json, the single source
+	// of truth for the trained confidence threshold (Python reads the same
+	// file).
+	defaultLabelsRelativePath = "backend-python/ml_models/labels.json"
 )
 
 // MapReason says why a prediction did or did not produce an action.
@@ -82,8 +84,10 @@ type CommandMapper struct {
 }
 
 // NewCommandMapper validates config and resolves the confidence threshold in
-// this order: explicitThreshold, then AMBATUCODE_CONFIDENCE_THRESHOLD, then the
-// map file's confidence_threshold, then DefaultConfidenceThreshold.
+// this order: explicitThreshold, then the map file's confidence_threshold,
+// then DefaultConfidenceThreshold.  LoadCommandMapper feeds the trained
+// threshold from ml_models/labels.json as explicitThreshold, so no file or
+// environment value can override the trained operating point.
 func NewCommandMapper(config CommandMapConfig, explicitThreshold *float64) (*CommandMapper, error) {
 	if config.Commands == nil {
 		return nil, errors.New("commands is required")
@@ -103,15 +107,6 @@ func NewCommandMapper(config CommandMapConfig, explicitThreshold *float64) (*Com
 	if explicitThreshold != nil {
 		threshold = *explicitThreshold
 		if err := validateThreshold(threshold, "the constructor argument"); err != nil {
-			return nil, err
-		}
-	} else if raw, ok := os.LookupEnv(thresholdEnvVar); ok && strings.TrimSpace(raw) != "" {
-		parsed, err := strconv.ParseFloat(strings.TrimSpace(raw), 64)
-		if err != nil {
-			return nil, fmt.Errorf("%s must be a number, got %q", thresholdEnvVar, raw)
-		}
-		threshold = parsed
-		if err := validateThreshold(threshold, thresholdEnvVar); err != nil {
 			return nil, err
 		}
 	}
@@ -172,20 +167,66 @@ func NewCommandMapperFromFile(path string, explicitThreshold *float64) (*Command
 
 // LoadCommandMapper loads $AMBATUCODE_COMMAND_MAP, else finds
 // backend-python/services/command_map.json by walking up from the working
-// directory and the executable directory.
+// directory and the executable directory.  Unless an explicit threshold is
+// given, the trained confidence threshold from ml_models/labels.json is
+// applied, so the Go engine fires at the same operating point as the Python
+// backend (no environment variable can override it).
 func LoadCommandMapper(explicitThreshold *float64) (*CommandMapper, error) {
 	path, err := resolveCommandMapPath()
 	if err != nil {
 		return nil, err
 	}
-	return NewCommandMapperFromFile(path, explicitThreshold)
+	threshold := explicitThreshold
+	if threshold == nil {
+		if trained, err := loadLabelsThreshold(); err == nil {
+			threshold = &trained
+		}
+		// labels.json missing or malformed: fall back to the map file's
+		// confidence_threshold, then DefaultConfidenceThreshold.
+	}
+	return NewCommandMapperFromFile(path, threshold)
+}
+
+// loadLabelsThreshold reads confidence_threshold from ml_models/labels.json,
+// the file the Python backend also treats as the single source of truth.
+func loadLabelsThreshold() (float64, error) {
+	path, err := resolveFileUpwards(defaultLabelsRelativePath)
+	if err != nil {
+		return 0, err
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return 0, err
+	}
+	var config struct {
+		ConfidenceThreshold *float64 `json:"confidence_threshold"`
+	}
+	if err := json.Unmarshal(data, &config); err != nil {
+		return 0, fmt.Errorf("parse %s: %w", path, err)
+	}
+	if config.ConfidenceThreshold == nil {
+		return 0, fmt.Errorf("%s has no confidence_threshold", path)
+	}
+	if err := validateThreshold(*config.ConfidenceThreshold, path); err != nil {
+		return 0, err
+	}
+	return *config.ConfidenceThreshold, nil
 }
 
 func resolveCommandMapPath() (string, error) {
 	if path := os.Getenv(commandMapEnvVar); path != "" {
 		return path, nil
 	}
+	path, err := resolveFileUpwards(defaultMapRelativePath)
+	if err != nil {
+		return "", fmt.Errorf("command map not found; set %s", commandMapEnvVar)
+	}
+	return path, nil
+}
 
+// resolveFileUpwards finds relativePath by walking up from the working
+// directory and then from the executable directory.
+func resolveFileUpwards(relativePath string) (string, error) {
 	var starts []string
 	if wd, err := os.Getwd(); err == nil {
 		starts = append(starts, wd)
@@ -196,7 +237,7 @@ func resolveCommandMapPath() (string, error) {
 
 	for _, start := range starts {
 		for dir := start; ; dir = filepath.Dir(dir) {
-			candidate := filepath.Join(dir, filepath.FromSlash(defaultMapRelativePath))
+			candidate := filepath.Join(dir, filepath.FromSlash(relativePath))
 			if info, err := os.Stat(candidate); err == nil && !info.IsDir() {
 				return candidate, nil
 			}
@@ -206,7 +247,7 @@ func resolveCommandMapPath() (string, error) {
 			}
 		}
 	}
-	return "", fmt.Errorf("command map not found; set %s", commandMapEnvVar)
+	return "", fmt.Errorf("%s not found above the working directory", relativePath)
 }
 
 // ConfidenceThreshold returns the threshold this mapper resolved.

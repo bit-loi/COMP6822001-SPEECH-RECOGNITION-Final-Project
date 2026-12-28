@@ -33,7 +33,7 @@ def test_catalog_lists_trained_models(client):
     response = client.get("/api/models")
     assert response.status_code == 200
     body = response.json()
-    assert body["default_model"] == "svm"
+    assert body["default_model"] == "random_forest"
     assert len(body["labels"]) == 27
     assert {model["id"] for model in body["models"]} >= {
         "svm",

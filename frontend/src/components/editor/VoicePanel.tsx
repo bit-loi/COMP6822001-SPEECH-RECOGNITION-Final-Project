@@ -143,7 +143,7 @@ function reasonLabel(result: VoiceResult): string {
     case 'mapped':
       return 'Action mapped';
     case 'below_threshold':
-      return `Below ${percent(result.threshold ?? 0.525)} threshold`;
+      return `Below ${percent(result.threshold ?? 0.26)} threshold`;
     case 'no_action_word':
       return 'Recognised, but this word has no editor action';
     case 'unknown_label':

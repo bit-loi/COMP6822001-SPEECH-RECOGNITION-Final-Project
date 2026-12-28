@@ -61,7 +61,8 @@ export const STUB_MODEL: VoiceModelInfo = {
   input: 'none',
   available: true,
   feature_dim: 78,
-  threshold: 0.75,
+  // ml_models/labels.json is the single source of truth for the threshold.
+  threshold: 0.26,
   labels: 37,
   metrics: {},
 };
@@ -72,10 +73,9 @@ export const FALLBACK_MODELS: VoiceModelInfo[] = [
     name: 'SVM (RBF)',
     description: 'Best validation macro-F1; 273-dim pooled MFCC input.',
     input: 'pooled',
-    recommended: true,
     available: true,
     feature_dim: 273,
-    threshold: 0.525,
+    threshold: 0.26,
     labels: 27,
     metrics: {
       val_macro_f1: 0.7818,
@@ -89,11 +89,13 @@ export const FALLBACK_MODELS: VoiceModelInfo[] = [
   {
     id: 'random_forest',
     name: 'Random Forest',
-    description: 'Fast tree ensemble; slightly lower accuracy than SVM.',
+    description:
+      'The deployed model.onnx export and the training notebook\u2019s selected model (BEST).',
     input: 'pooled',
+    recommended: true,
     available: true,
     feature_dim: 273,
-    threshold: 0.525,
+    threshold: 0.26,
     labels: 27,
     metrics: {
       val_macro_f1: 0.7468,
@@ -111,7 +113,7 @@ export const FALLBACK_MODELS: VoiceModelInfo[] = [
     input: 'pooled',
     available: true,
     feature_dim: 273,
-    threshold: 0.525,
+    threshold: 0.26,
     labels: 27,
     metrics: {
       val_macro_f1: 0.7077,
@@ -130,7 +132,7 @@ export const FALLBACK_MODELS: VoiceModelInfo[] = [
     experimental: true,
     available: true,
     feature_dim: 273,
-    threshold: 0.525,
+    threshold: 0.26,
     labels: 27,
     metrics: {
       val_macro_f1: 0.6737,
@@ -149,7 +151,7 @@ export const FALLBACK_MODELS: VoiceModelInfo[] = [
     experimental: true,
     available: true,
     feature_dim: 273,
-    threshold: 0.525,
+    threshold: 0.26,
     labels: 27,
     metrics: {
       val_macro_f1: 0.1731,

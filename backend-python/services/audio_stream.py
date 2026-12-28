@@ -13,6 +13,8 @@ from typing import Any, Callable, Deque, Dict, List, Optional
 
 import numpy as np
 
+from services.features import window_around
+
 SAMPLE_RATE = 16_000
 FRAME_HOP = 160  # 10 ms
 ENERGY_FLOOR_DB = -100.0
@@ -252,6 +254,13 @@ class LiveRecognizer:
         samples = np.concatenate(utterance[:keep]) if keep else np.zeros(0, dtype=np.float32)
         if samples.size == 0:
             return None
+
+        # Streaming contract: cut a 1 s window centred on the VAD segment
+        # (the notebook's window_around), then run the same preprocessing
+        # including word centring inside predict().
+        speech_start = pre_roll * FRAME_HOP
+        speech_end = speech_start + int(event.get("speech_frames", 0)) * FRAME_HOP
+        samples = window_around(samples, speech_start, speech_end)
 
         result = self._predict(samples)
         return {"type": "result", **result}

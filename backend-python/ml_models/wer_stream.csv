@@ -1,0 +1,29 @@
+noise_dBFS,model,method,S,D,I,N,WER
+-50.0,Majority class,softmax,0,300,0,300,1.0
+-50.0,Majority class,logistic,0,300,0,300,1.0
+-50.0,DTW templates,softmax,27,240,0,300,0.89
+-50.0,DTW templates,logistic,19,239,2,300,0.8666666666666667
+-50.0,GMM-HMM,softmax,11,217,2,300,0.7666666666666667
+-50.0,GMM-HMM,logistic,6,189,1,300,0.6533333333333333
+-50.0,SVM (RBF),softmax,14,247,0,300,0.87
+-50.0,SVM (RBF),logistic,14,176,2,300,0.64
+-50.0,SVM (RBF) full,softmax,13,230,0,300,0.81
+-50.0,SVM (RBF) full,logistic,24,132,4,300,0.5333333333333333
+-50.0,Random Forest,softmax,20,114,4,300,0.46
+-50.0,Random Forest,logistic,21,118,5,300,0.48
+-50.0,k-NN,softmax,10,158,2,300,0.5666666666666667
+-50.0,k-NN,logistic,15,160,1,300,0.5866666666666667
+-40.0,Majority class,softmax,0,300,0,300,1.0
+-40.0,Majority class,logistic,0,300,0,300,1.0
+-40.0,DTW templates,softmax,17,259,0,300,0.92
+-40.0,DTW templates,logistic,11,258,1,300,0.9
+-40.0,GMM-HMM,softmax,8,235,0,300,0.81
+-40.0,GMM-HMM,logistic,8,196,1,300,0.6833333333333333
+-40.0,SVM (RBF),softmax,14,244,0,300,0.86
+-40.0,SVM (RBF),logistic,17,202,1,300,0.7333333333333333
+-40.0,SVM (RBF) full,softmax,19,220,0,300,0.7966666666666666
+-40.0,SVM (RBF) full,logistic,22,170,2,300,0.6466666666666666
+-40.0,Random Forest,softmax,16,161,1,300,0.5933333333333334
+-40.0,Random Forest,logistic,14,158,1,300,0.5766666666666667
+-40.0,k-NN,softmax,16,181,0,300,0.6566666666666666
+-40.0,k-NN,logistic,12,181,1,300,0.6466666666666666

@@ -52,7 +52,7 @@ The legacy Go stub also recognises the ten Speech Commands v2 words with no acti
 | `backend-python/` | FastAPI voice model inference |
 | `backend-python/ml_models/` | Deployable trained models, scaler, label and feature contracts |
 | `ml/` | Evaluation reports and model documentation |
-| `docs/` | Historical migration notes |
+| `docs/` | Final technical report ([`LAPORAN_FINAL.md`](docs/LAPORAN_FINAL.md)), SOTA analysis ([`ANALISIS_SOTA.md`](docs/ANALISIS_SOTA.md)), progress report, and historical migration notes |
 | `docker-compose.yml` | Runs both backends in Docker (`docker compose up --build`) |
 
 ## Model Artifacts
@@ -156,17 +156,10 @@ When running with Docker, put these in a root `.env` file (git-ignored); Compose
 
 - `AMBATUCODE_VOICE_SCRIPT` — comma-separated labels the Go stub cycles through.
 - `AMBATUCODE_COMMAND_MAP` — override the command map path.
-- `AMBATUCODE_CONFIDENCE_THRESHOLD` — override the action-mapping threshold for the Go stub (default `0.75`) and the trained Python models (default from `backend-python/ml_models/labels.json`, `0.525`). Docker Compose and the local `.env` use `0.45` for a more responsive demo; raise it back to `0.525` for stricter evaluation.
+- The action-mapping threshold is **not** configurable by environment: both backends read the trained value (`0.26`) from `backend-python/ml_models/labels.json`, so Python and Go always fire at the same operating point.
 - `NEXT_PUBLIC_MODEL_API_URL` — Python model API origin (default `http://127.0.0.1:8000`).
 - `NEXT_PUBLIC_MODEL_WS_URL` — Python model WebSocket URL (default `ws://127.0.0.1:8000/api/voice/stream`).
 - `NEXT_PUBLIC_VOICE_WS_URL` — Go stub WebSocket URL (default `ws://127.0.0.1:3002/ws/voice`).
-
-For example:
-
-```dotenv
-# .env at the repository root, read by docker compose
-AMBATUCODE_CONFIDENCE_THRESHOLD=0.45
-```
 
 ---
 

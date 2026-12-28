@@ -12,9 +12,11 @@ Decision order for ``CommandMapper.map(label, confidence)``:
 4. otherwise                             -> the configured action, reason ``mapped``
 
 The threshold is *inclusive*: ``confidence == threshold`` fires the action.
-It is resolved in this order: constructor argument, then the
-``AMBATUCODE_CONFIDENCE_THRESHOLD`` environment variable, then
-``confidence_threshold`` in the JSON file (0.75 by default).
+It is resolved in this order: constructor argument, then
+``confidence_threshold`` in the JSON file (0.75 by default).  The trained
+threshold lives in ``ml_models/labels.json`` and reaches this class as the
+constructor argument (``ModelRegistry`` passes it); no environment variable
+may override it — ``AMBATUCODE_CONFIDENCE_THRESHOLD`` was removed on purpose.
 """
 
 import json
@@ -28,7 +30,6 @@ from pydantic import BaseModel, Field, model_validator
 DEFAULT_CONFIDENCE_THRESHOLD = 0.75
 DEFAULT_COMMAND_MAP_PATH = Path(__file__).resolve().with_name("command_map.json")
 
-THRESHOLD_ENV_VAR = "AMBATUCODE_CONFIDENCE_THRESHOLD"
 COMMAND_MAP_ENV_VAR = "AMBATUCODE_COMMAND_MAP"
 
 MapReason = Literal["mapped", "below_threshold", "no_action_word", "unknown_label"]
@@ -82,17 +83,6 @@ def _validated_threshold(value: Union[int, float], source: str) -> float:
     return threshold
 
 
-def _threshold_from_environment() -> Optional[float]:
-    raw = os.environ.get(THRESHOLD_ENV_VAR)
-    if raw is None or raw.strip() == "":
-        return None
-    try:
-        parsed = float(raw)
-    except ValueError:
-        raise ValueError(f"{THRESHOLD_ENV_VAR} must be a number, got {raw!r}") from None
-    return _validated_threshold(parsed, THRESHOLD_ENV_VAR)
-
-
 class CommandMapper:
     """Looks up the editor action for a (label, confidence) prediction."""
 
@@ -104,12 +94,7 @@ class CommandMapper:
                 confidence_threshold, "constructor argument"
             )
         else:
-            env_threshold = _threshold_from_environment()
-            threshold = (
-                env_threshold
-                if env_threshold is not None
-                else config.confidence_threshold
-            )
+            threshold = config.confidence_threshold
 
         self._threshold = threshold
         self._commands: Dict[str, CommandAction] = {

@@ -48,7 +48,6 @@ const confident = 0.99
 
 // TestMain keeps a developer's shell from leaking overrides into the tests.
 func TestMain(m *testing.M) {
-	os.Unsetenv(thresholdEnvVar)
 	os.Unsetenv(commandMapEnvVar)
 	os.Exit(m.Run())
 }
@@ -120,7 +119,13 @@ func TestMapperKnowsExactlyThe37Classes(t *testing.T) {
 }
 
 func TestDefaultThresholdBoundary(t *testing.T) {
-	mapper := loadTestMapper(t)
+	// The boundary itself: an explicit threshold keeps the inclusive
+	// comparison, independent of ml_models/labels.json.
+	explicit := DefaultConfidenceThreshold
+	mapper, err := LoadCommandMapper(&explicit)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if mapper.ConfidenceThreshold() != DefaultConfidenceThreshold {
 		t.Fatalf("threshold = %v", mapper.ConfidenceThreshold())
 	}
@@ -152,13 +157,41 @@ func TestDefaultThresholdBoundary(t *testing.T) {
 	}
 }
 
-func TestThresholdPrecedence(t *testing.T) {
-	t.Setenv(thresholdEnvVar, "0.9")
+// trainedThreshold restates the operating point recorded in
+// ml_models/labels.json (confidence_threshold = 0.26, the 5% false-trigger
+// operating point of the deployed model).
+const trainedThreshold = 0.26
+
+func TestTrainedThresholdComesFromLabelsJSON(t *testing.T) {
 	mapper := loadTestMapper(t)
-	if mapper.ConfidenceThreshold() != 0.9 {
-		t.Fatalf("env threshold = %v", mapper.ConfidenceThreshold())
+	if mapper.ConfidenceThreshold() != trainedThreshold {
+		t.Fatalf("threshold = %v, want %v (from ml_models/labels.json)",
+			mapper.ConfidenceThreshold(), trainedThreshold)
 	}
 
+	// Cross-check against the file itself so the constant cannot go stale.
+	path, err := resolveFileUpwards(defaultLabelsRelativePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var labels struct {
+		ConfidenceThreshold *float64 `json:"confidence_threshold"`
+	}
+	if err := json.Unmarshal(data, &labels); err != nil {
+		t.Fatal(err)
+	}
+	if labels.ConfidenceThreshold == nil || *labels.ConfidenceThreshold != trainedThreshold {
+		t.Fatalf("labels.json confidence_threshold = %v, want %v",
+			labels.ConfidenceThreshold, trainedThreshold)
+	}
+}
+
+func TestThresholdPrecedence(t *testing.T) {
+	// 1. An explicit constructor argument wins over labels.json.
 	explicit := 0.3
 	mapper, err := LoadCommandMapper(&explicit)
 	if err != nil {
@@ -168,25 +201,30 @@ func TestThresholdPrecedence(t *testing.T) {
 		t.Fatalf("explicit threshold = %v", mapper.ConfidenceThreshold())
 	}
 
-	t.Setenv(thresholdEnvVar, "   ")
+	// 2. labels.json (trained) wins over the map file's 0.75.
 	mapper = loadTestMapper(t)
-	if mapper.ConfidenceThreshold() != DefaultConfidenceThreshold {
-		t.Fatalf("blank env threshold = %v", mapper.ConfidenceThreshold())
+	if mapper.ConfidenceThreshold() != trainedThreshold {
+		t.Fatalf("labels.json threshold = %v", mapper.ConfidenceThreshold())
 	}
 }
 
-func TestBadEnvironmentThresholdIsReported(t *testing.T) {
-	t.Setenv(commandMapEnvVar, "")
-	for _, raw := range []string{"abc", "1.5", "-0.2"} {
-		t.Setenv(thresholdEnvVar, raw)
-		if _, err := LoadCommandMapper(nil); err == nil {
-			t.Errorf("%q: expected an error", raw)
+func TestThresholdEnvironmentVariableIsIgnored(t *testing.T) {
+	// AMBATUCODE_CONFIDENCE_THRESHOLD used to override the trained value;
+	// it must no longer have any effect.
+	for _, raw := range []string{"0.9", "abc", "1.5", "   "} {
+		t.Setenv("AMBATUCODE_CONFIDENCE_THRESHOLD", raw)
+		mapper, err := LoadCommandMapper(nil)
+		if err != nil {
+			t.Fatalf("%q: %v", raw, err)
+		}
+		if mapper.ConfidenceThreshold() != trainedThreshold {
+			t.Errorf("%q: threshold = %v, want %v", raw,
+				mapper.ConfidenceThreshold(), trainedThreshold)
 		}
 	}
 }
 
 func TestOutOfRangeExplicitThresholdIsRejected(t *testing.T) {
-	t.Setenv(thresholdEnvVar, "")
 	t.Setenv(commandMapEnvVar, "")
 	for _, value := range []float64{-0.01, 1.01, 5} {
 		v := value
@@ -197,7 +235,6 @@ func TestOutOfRangeExplicitThresholdIsRejected(t *testing.T) {
 }
 
 func TestThresholdCanComeFromTheJSONFile(t *testing.T) {
-	t.Setenv(thresholdEnvVar, "")
 	t.Setenv(commandMapEnvVar, "")
 	path := filepath.Join(t.TempDir(), "map.json")
 	document := `{"confidence_threshold": 0.6,
@@ -243,7 +280,8 @@ func TestMapOutputUsesThePrediction(t *testing.T) {
 		t.Fatalf("unexpected result: %+v", result)
 	}
 
-	prediction.Confidence = 0.5
+	// Below the trained threshold (0.26 from ml_models/labels.json).
+	prediction.Confidence = 0.2
 	if mapper.MapOutput(prediction).Reason != ReasonBelowThreshold {
 		t.Fatal("threshold was not applied")
 	}
@@ -281,7 +319,6 @@ func TestResultSerialisesToTheDocumentedShape(t *testing.T) {
 }
 
 func TestMalformedMapsAreRejected(t *testing.T) {
-	t.Setenv(thresholdEnvVar, "")
 	badMaps := []string{
 		`{"commands": {"go": {"action": "x"}}, "no_action": ["go"]}`,
 		`{"commands": {"go": {"action": "x"}}, "no_action": ["cat", "cat"]}`,
@@ -300,7 +337,6 @@ func TestMalformedMapsAreRejected(t *testing.T) {
 }
 
 func TestCommandMapPathCanComeFromTheEnvironment(t *testing.T) {
-	t.Setenv(thresholdEnvVar, "")
 	path := filepath.Join(t.TempDir(), "custom.json")
 	document := `{"commands": {"go": {"action": "custom_action"}}, "no_action": ["cat"]}`
 	if err := os.WriteFile(path, []byte(document), 0o600); err != nil {

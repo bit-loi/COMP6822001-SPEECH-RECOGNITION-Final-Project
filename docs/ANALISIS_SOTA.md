@@ -1,185 +1,187 @@
 # Analisis State of the Art (SOTA) — AmbatuCode
 
+> **Status dokumen:** diperbarui 28 Desember 2026. Dokumen ini menggantikan versi 2 Desember 2026 yang masih menyatakan model belum terintegrasi dan runtime hanya memakai `StubClassifier`.
+
 ## 1. Konteks Penilaian
 
-AmbatuCode menyelesaikan tugas **keyword spotting (KWS) atau limited-vocabulary speech recognition** untuk mengendalikan editor kode. Input berupa kata terisolasi, sedangkan output berupa satu dari 27 kelas: 25 kata perintah, `silence`, dan `unknown`. Ini berbeda dari automatic speech recognition (ASR) umum yang mentranskripsikan kalimat bebas.
+AmbatuCode menyelesaikan tugas **keyword spotting (KWS) / limited-vocabulary speech recognition** untuk mengendalikan editor kode. Input berupa kata terisolasi dalam aliran audio, sedangkan output berupa satu dari 27 kelas: 25 kata perintah, `silence`, dan `unknown`. Ini berbeda dari automatic speech recognition (ASR) umum yang mentranskripsikan kalimat bebas.
 
-Project memiliki batasan desain berikut:
+Batasan desain project:
 
 - speech recognition berjalan secara lokal;
-- tidak menggunakan cloud speech API;
-- tidak menggunakan deep learning pada speech path;
+- tidak memakai cloud speech API dan tidak memakai LLM;
+- tidak memakai deep learning pada speech path;
 - model harus dapat dipakai dalam pipeline streaming dengan latency rendah;
 - kelas `silence` dan `unknown` harus ditangani agar tidak semua audio memicu aksi.
 
-Karena itu, istilah SOTA perlu dibedakan menjadi dua hal:
+Karena itu, istilah SOTA dibedakan menjadi:
 
-1. **SOTA penelitian untuk KWS/ASR secara umum**, yang saat ini banyak menggunakan deep neural network.
-2. **Metode terbaik yang sesuai dengan constraint project**, yaitu pipeline klasik berbasis MFCC dan classifier non-deep-learning.
+1. **SOTA penelitian untuk KWS/ASR umum**, yang saat ini banyak memakai deep neural network.
+2. **Metode terbaik yang sesuai constraint project**, yaitu pipeline klasik berbasis MFCC dan classifier non-deep-learning.
 
-SVM-RBF adalah model terbaik dalam eksperimen internal AmbatuCode, tetapi **tidak tepat disebut sebagai SOTA umum** untuk speech recognition. Demikian pula, MFCC, GMM-HMM, DTW, Random Forest, dan k-NN lebih tepat diposisikan sebagai metode klasik atau baseline yang masih relevan.
+## 2. Perubahan Kondisi Sejak Versi Lama
 
-## 2. Ringkasan Metode dan Keputusan Penggunaan
+| Aspek | Versi lama (2 Des 2026) | Kondisi terkini (28 Des 2026) |
+| --- | --- | --- |
+| Jalur inference | Go masih memakai `StubClassifier`; artefak model belum tersambung ke runtime | Backend Python (`backend-python`) mengeksekusi fitur dan inference 5 model terlatih secara lokal; frontend dapat memilih model dari panel Voice Models |
+| Kontrak fitur | Runtime Go 78 dimensi, artefak 273 dimensi | Jalur model memakai kontrak baru 273 dimensi (`feature_config.json`, `services/features.py`); Go tetap stub legacy 78 dimensi |
+| ONNX Runtime | Artefak ONNX siap, runtime belum terintegrasi | `ModelRegistry` memuat `model.onnx` via `onnxruntime` dengan fallback `joblib` (catatan: runner masih mengasumsikan SVM, lihat §6) |
+| Notebook training/evaluasi | Training script tidak ada di repository | `backend-python/ml_models/speechrecognition-finalproject.ipynb` berisi training, evaluasi, kalibrasi, WER, streaming, dan ekspor |
+| Hasil model | SVM (RBF) 76,62% test accuracy | Ditambah **SVM (RBF) full 81,55% test accuracy** (81,15% macro-F1); kalibrasi threshold untuk semua model; WER klip dan streaming; keputusan operating point Random Forest + softmax threshold 0,26 |
+| Lokasi artefak | `ml/model`, `ml/reports` | `backend-python/ml_models/`; folder `ml/` tidak lagi ada di working tree |
+| Aksi editor | Handler terbatas | 8 aksi wired di `page.tsx` (run, stop, scroll, switch tab, select tab, undo/redo, toggle theme); 6 kata dikenali tetapi belum wired |
 
-| Metode/teknologi | Relevansi | Status di AmbatuCode | Alasan utama |
+## 3. Metode, Teknologi, dan Keputusan Penggunaan
+
+| Metode/teknologi | Relevansi | Status terkini | Alasan utama |
 | --- | --- | --- | --- |
-| MFCC + delta + delta-delta | Representasi fitur klasik untuk KWS | **Dipakai**, tetapi kontrak runtime dan artefak belum sama | Ringan, interpretabel, sesuai constraint non-deep-learning |
-| SVM dengan kernel RBF | Classifier klasik untuk fitur berdimensi tetap | **Dipakai pada artefak model, belum aktif di runtime** | Hasil terbaik pada perbandingan internal dan sudah diekspor ke ONNX |
-| Random Forest, k-NN, GMM-HMM, DTW | Baseline klasik | **Dipakai untuk pembanding, bukan model utama** | Membantu membuktikan pilihan model berdasarkan evaluasi |
-| BC-ResNet | Deep KWS efisien dengan hasil sangat tinggi pada Speech Commands | **Tidak dipakai** | Melanggar constraint no-deep-learning dan membutuhkan pipeline training/deployment neural network |
-| MatchboxNet | Deep KWS berbasis time-channel separable convolution | **Tidak dipakai** | Alasan constraint yang sama; lebih relevan jika constraint diubah |
-| Whisper | ASR general-purpose berbasis Transformer | **Tidak dipakai** | Tugasnya berbeda, lebih berat, dan berbasis deep learning |
-| Neural VAD, misalnya Silero VAD | Deteksi ucapan berbasis model terlatih | **Tidak dipakai; VAD berbasis energi digunakan** | Energy VAD sederhana dan sesuai constraint; neural VAD dapat menjadi alternatif jika deep learning diizinkan |
-| ONNX + ONNX Runtime | Standardisasi dan eksekusi inferensi lintas platform | **ONNX sudah dipakai; runtime belum terintegrasi** | Memungkinkan inferensi lokal tanpa cloud dan memisahkan model dari bahasa training |
+| MFCC + delta + delta-delta, pooling 273 | Representasi fitur klasik untuk KWS | **Dipakai** di training dan runtime Python (`services/features.py`) | Ringan, interpretabel, sesuai constraint non-deep-learning; parity dijaga dengan `golden_vectors.npz` |
+| SVM dengan kernel RBF | Classifier klasik untuk fitur pooled | **Dipakai**, `svm.joblib` dan `svm_full.joblib` tersedia; entry `svm` di katalog runtime | Model paling akurat per klip: SVM full 81,55% test accuracy |
+| Random Forest | Ensemble pohon klasik | **Dipakai**, `random_forest.joblib` dan diekspor sebagai `model.onnx` pada notebook terbaru | Tercepat di antara model akurat; dipilih untuk action firing dengan threshold 0,26 (test recall 54,31%, false trigger 5,69%, e2e 10,37 ms) |
+| k-NN | Baseline nonparametrik | **Dipakai** sebagai pilihan runtime | Baseline pooled yang sederhana; akurasi 69,79% |
+| GMM-HMM | Model sequence klasik | **Dipakai** sebagai pilihan runtime (experimental) | Memodelkan urutan frame; akurasi 64,37%, latency lebih tinggi |
+| DTW templates | Baseline pencocokan template | **Dipakai** sebagai pilihan runtime (experimental) | Hanya 15,30% accuracy; tidak memadai untuk konfigurasi ini |
+| Majority class | Baseline trivial | **Evaluasi saja** | Membuktikan model nyata jauh di atas prediksi trivial (4,30%) |
+| Energy VAD (RMS/dBFS) | Segmentasi ucapan tanpa model | **Dipakai** di `services/audio_stream.py` dan Go legacy | Ringan, deterministik, tanpa deep learning/cloud |
+| ONNX Runtime | Deployment model lintas platform | **Dipakai** di jalur model Python | Inference lokal cepat; notebook mencatat ONNX Runtime median 0,085 ms untuk model yang diekspor |
+| Kalibrasi softmax / logistic regression | Mengatur confidence dan threshold | **Dipakai dalam evaluasi notebook** (`calibrators.joblib`, `calibration_all_models.csv`) | Mengukur trade-off recall vs false trigger; threshold dipilih dari validasi |
+| BC-ResNet | Deep KWS efisien (top-1 98,0% v1 / 98,7% v2 menurut paper) | **Tidak dipakai** | Melanggar constraint no-deep-learning; split/kelas/evaluasi tidak setara |
+| MatchboxNet | Deep KWS separable convolution | **Tidak dipakai** | Alasan constraint sama |
+| Whisper / ASR general-purpose | Transkripsi bebas berbasis Transformer | **Tidak dipakai** | Tugas berbeda (bukan 27 kelas perintah), berat, deep learning, dan untuk kontrol editor false transcription langsung menjadi aksi salah |
+| Neural VAD (mis. Silero VAD) | Deteksi ucapan berbasis model | **Tidak dipakai; energy VAD dipakai** | Sesuai constraint; dapat dipertimbangkan bila deep learning diizinkan |
 
-## 3. Metode yang Dipakai dan Alasannya
+## 4. Hasil Eksperimen Terbaru
 
-### 3.1 MFCC, delta, dan delta-delta
+### 4.1 Perbandingan Model (klip test, split resmi)
 
-MFCC merangkum karakteristik spektral suara dalam representasi yang jauh lebih kecil daripada audio mentah. Delta dan delta-delta menambahkan informasi perubahan fitur terhadap waktu. Pada artefak model AmbatuCode, 39 kanal tersebut dipooling menjadi 273 fitur melalui mean, standard deviation, dan mean dari lima segmen temporal.
+Sumber: `backend-python/ml_models/model_comparison.csv`. Dataset: Google Speech Commands v2, 25 perintah + `silence` + `unknown` = 27 kelas, 92.255 klip (train 73.848 / val 8.688 / test 9.719), fitur pooled 273 dimensi atau sequence 49×39.
 
-Metode ini dapat dipakai karena:
+| Model | Val macro-F1 | Test accuracy | Test macro-F1 | Inference (ms) | E2E (ms) | Ukuran (MB) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| **SVM (RBF) full** | **82,75%** | **81,55%** | **81,15%** | 30,90 | 36,84 | 119,31 |
+| SVM (RBF) | 78,18% | 76,62% | 76,16% | 15,75 | 21,70 | 39,45 |
+| Random Forest | 74,68% | 72,64% | 71,54% | 4,43 | 10,37 | 202,80 |
+| k-NN | 70,77% | 69,79% | 68,03% | 25,09 | 31,03 | 81,23 |
+| GMM-HMM | 67,37% | 64,37% | 65,71% | 66,19 | 72,14 | 0,25 |
+| DTW templates | 17,31% | 15,30% | 15,71% | 8,35 | 14,30 | 1,45 |
+| Majority class | 0,31% | 4,30% | 0,31% | 0,045 | 5,99 | 0,001 |
 
-- sesuai dengan batasan non-deep-learning;
-- tidak memerlukan cloud API saat inference;
-- memiliki biaya komputasi yang relatif kecil;
-- cocok untuk kata terisolasi dengan kosakata terbatas;
-- dapat diimplementasikan dan diuji parity-nya antara Python dan Go;
-- cukup kuat sebagai baseline klasik ketika dikombinasikan dengan classifier seperti SVM-RBF.
+### 4.2 Kalibrasi dan Threshold
 
-Namun, MFCC bukan representasi yang dipelajari secara end-to-end. Informasi yang tidak tertangkap oleh koefisien dan pooling dapat hilang. Perbedaan kecil pada window, FFT, mel filter, delta, normalisasi, atau pooling juga dapat merusak kompatibilitas model. Masalah ini benar-benar terlihat di project: runtime Go masih menggunakan kontrak 78 dimensi, sedangkan model menggunakan 273 dimensi.
+Sumber: `calibration_all_models.csv`. Label selalu argmax model; kalibrasi hanya mengubah confidence. Threshold dipilih dari validasi pada target false-trigger.
 
-**Kesimpulan:** tetap layak digunakan untuk versi final yang mengikuti constraint klasik, tetapi implementasi runtime harus disamakan dengan `feature_config.json`.
+- Operating point terpilih pada notebook: **Random Forest + softmax, threshold 0,26** — validasi recall 59,21%; test recall 54,31%, wrong command 3,88%, false trigger 5,69%, e2e 10,37 ms.
+- SVM full memimpin akurasi mentah (81,55%), tetapi pada threshold target false-trigger 5% hanya mencapai test recall 16,31% (softmax threshold 0,586) atau 47,28% (logistic threshold 0,696).
+- SVM (RBF) 20k: test recall 10,57% (softmax 0,513) atau 37,38% (logistic 0,695).
+- k-NN: test recall 42,63% (softmax 0,459) atau 40,59% (logistic 0,603).
+- GMM-HMM: test recall 21,48% (softmax 0,791) atau 34,71% (logistic 0,669).
+- DTW: test recall 7,78% / 11,32%.
 
-### 3.2 SVM dengan kernel RBF
+Threshold 0,26 mengorbankan recall (banyak perintah benar ditolak) untuk menekan false trigger. Ini adalah trade-off yang harus dibaca bersama WER streaming.
 
-SVM-RBF digunakan sebagai model utama pada artefak karena memberikan hasil terbaik dalam evaluasi internal:
+### 4.3 WER
 
-- validation macro-F1: **78,18%**;
-- test accuracy: **76,62%**;
-- test macro-F1: **76,16%**;
-- model inference: sekitar **16,66 ms**;
-- waktu feature + inference pada evaluasi: sekitar **23,17 ms**.
+WER klip (`wer_clip.csv`, N = 8.999 klip perintah):
 
-Alasan pemilihannya adalah:
+| Model | WER argmax | WER softmax | WER logistic |
+| --- | ---: | ---: | ---: |
+| SVM (RBF) full | **19,92%** | 84,04% | 53,26% |
+| SVM (RBF) | 25,24% | 89,80% | 62,95% |
+| Random Forest | 29,55% | **46,15%** | **47,27%** |
+| k-NN | 32,46% | 57,64% | 59,73% |
+| GMM-HMM | 38,47% | 78,90% | 65,53% |
+| DTW templates | 88,94% | 92,64% | 89,07% |
 
-- dapat membentuk decision boundary nonlinier pada fitur MFCC yang telah dipooling;
-- sesuai untuk input berdimensi tetap dan klasifikasi multi-kelas;
-- mengungguli Random Forest, k-NN, GMM-HMM, DTW, dan majority baseline pada validation macro-F1;
-- sudah tersedia sebagai `svm.joblib` dan `model.onnx`;
-- dapat dijalankan secara lokal tanpa layanan cloud.
+WER streaming (`wer_stream.csv`, referensi = urutan perintah, hipotesis = perintah yang fired, edit distance):
 
-Keterbatasannya adalah SVM bukan pendekatan SOTA modern untuk audio mentah dan performanya bergantung pada kualitas feature engineering. Pada project, F1 kelas `unknown` juga baru 45,10%, lebih rendah daripada sebagian besar kelas perintah. Ini menunjukkan rejection terhadap kata di luar kosakata masih perlu ditingkatkan.
+| Model | −50 dBFS softmax | −50 dBFS logistic | −40 dBFS softmax | −40 dBFS logistic |
+| --- | ---: | ---: | ---: | ---: |
+| Random Forest | **46,00%** | 48,00% | **59,33%** | 57,67% |
+| k-NN | 56,67% | 58,67% | 65,67% | 64,67% |
+| SVM (RBF) full | 81,00% | 53,33% | 79,67% | 64,67% |
+| SVM (RBF) | 87,00% | 64,00% | 86,00% | 73,33% |
+| GMM-HMM | 76,67% | 65,33% | 81,00% | 68,33% |
+| DTW templates | 89,00% | 86,67% | 92,00% | 90,00% |
+| Majority class | 100,00% | 100,00% | 100,00% | 100,00% |
 
-**Kesimpulan:** SVM-RBF adalah pilihan paling rasional untuk melanjutkan project saat ini. Prioritasnya adalah integrasi dan perbaikan streaming, bukan mengganti model hanya karena ada arsitektur neural yang lebih baru.
+### 4.4 Streaming Simulation
 
-### 3.3 Model klasik lain sebagai baseline
+Sumber: output notebook §11, model Random Forest + softmax threshold 0,26, VAD hangover 200 ms, chunk 250 ms, 40 kata uji.
 
-Random Forest, k-NN, GMM-HMM, dan DTW tetap memberikan kontribusi metodologis:
+| Noise | Segment ditemukan | Top-1 benar | Fired benar | Unknown ditolak | False fire di luar kata | Latency median | Latency p95 | Processing median |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| −50 dBFS | 100,0% | 66,7% | 33,3% | 100,0% | 0 | 351,95 ms | 450,74 ms | 13,41 ms |
+| −40 dBFS | 93,3% | 53,3% | 36,7% | 100,0% | 0 | 315,99 ms | 437,25 ms | 10,27 ms |
 
-- **Random Forest** memberikan inference sekitar 5,08 ms dengan test accuracy 72,64%, sehingga menjadi alternatif ketika latency lebih penting daripada accuracy.
-- **k-NN** memberikan baseline nonparametrik sederhana, tetapi inference dan ukuran model tidak lebih menarik daripada SVM.
-- **GMM-HMM** memodelkan urutan frame secara eksplisit, tetapi lebih lambat dan menghasilkan macro-F1 lebih rendah pada eksperimen ini.
-- **DTW** berguna sebagai baseline pencocokan template, tetapi test accuracy 15,30% menunjukkan bahwa pendekatan tersebut tidak memadai untuk konfigurasi project.
-- **Majority class** membuktikan bahwa hasil model nyata jauh di atas prediksi trivial.
+Latency didominasi VAD hangover + chunk penutup, bukan inference model.
 
-Model-model tersebut dipakai sebagai pembanding, bukan seluruhnya perlu di-deploy.
+### 4.5 Analisis Error
 
-### 3.4 Energy-based VAD
+- **Substitusi fonetik:** `no→go` (44), `go→no` (35), `forward→four` (27), `two→go` (24), `go→down` (23), `off→up` (20).
+- **Kelas tersulit:** `unknown` F1 0,549; `learn` 0,682; `go` 0,710; `forward` 0,711; `no` 0,711.
+- **Deletion** akibat threshold mendominasi WER threshold (3.763 deletion dari 4.153 error RF softmax).
+- **Insertion** dari `silence`/`unknown` relatif kecil (41 untuk RF softmax).
+- **Klip nyata:** tiga klip `backward` pada `golden_outputs.json` diprediksi `yes` (0,2184), `left` (0,1441), dan `no` (0,2734).
 
-VAD pada backend Go menggunakan RMS/dBFS, estimasi noise floor, margin berbeda untuk start/end, beberapa frame konfirmasi, hangover, pre-roll, dan tail. Pendekatan ini dapat dipakai karena ringan, deterministik, serta tidak membutuhkan model deep learning atau layanan eksternal.
+## 5. SOTA Modern yang Tidak Dipakai
 
-Kekurangannya adalah sensitivitas terhadap noise nonstasioner, musik, suara lain, dan perbedaan gain mikrofon. Hasil streaming yang menunjukkan segmen terpecah/tambahan menegaskan bahwa segmentasi masih menjadi bagian yang perlu disetel.
+### 5.1 BC-ResNet dan MatchboxNet
 
-**Kesimpulan:** energy VAD sesuai untuk versi klasik. Penggantian dengan neural VAD belum dibenarkan oleh constraint saat ini; tuning dan evaluasi noise harus didahulukan.
+Keduanya adalah SOTA efisien untuk KWS berbasis deep learning. BC-ResNet melaporkan top-1 98,0% pada Speech Commands v1 dan 98,7% pada v2 (paper Kim et al., 2021); MatchboxNet adalah CNN residual 1D time-channel separable (Majumdar & Ginsburg, 2020).
 
-## 4. SOTA Modern yang Tidak Dipakai dan Alasannya
+Keduanya **tidak dipakai** karena:
 
-### 4.1 BC-ResNet
+1. keduanya deep neural network dan melanggar constraint speech path project;
+2. membutuhkan pipeline training/augmentasi/deployment neural yang berbeda;
+3. angka paper tidak dapat dibandingkan langsung dengan 81,55% project karena perbedaan jumlah kelas (27 kelas termasuk `silence`/`unknown` sintetis), split, perlakuan data, dan protokol evaluasi;
+4. clip accuracy tinggi tidak otomatis menyelesaikan VAD, threshold, false activation, dan latency streaming di AmbatuCode.
 
-BC-ResNet menggunakan broadcasted residual learning dan kombinasi konvolusi temporal 1D serta frekuensi-temporal 2D untuk KWS yang efisien. Paper Kim et al. melaporkan top-1 accuracy 98,0% pada Speech Commands v1 dan 98,7% pada v2, dengan efisiensi parameter dan komputasi sebagai fokus utama.
+### 5.2 Whisper dan ASR general-purpose
 
-BC-ResNet sangat relevan karena:
+Whisper relevan untuk transkripsi bebas/multilingual, tetapi tidak dipakai karena output AmbatuCode adalah label perintah, bukan kalimat; Whisper berat dan deep learning; serta untuk kontrol editor false transcription langsung menjadi aksi salah. Whisper baru relevan jika ruang lingkup diperluas menjadi diktasi kode/perintah bahasa alami.
 
-- dirancang khusus untuk keyword spotting;
-- menggunakan dataset yang sama dalam keluarga benchmark;
-- menargetkan perangkat dengan resource terbatas;
-- menyediakan trade-off antara ukuran model dan accuracy melalui model scaling.
+### 5.3 Neural VAD
 
-Namun, BC-ResNet **tidak dipakai** karena:
+Neural VAD (mis. Silero) dapat meningkatkan robustness terhadap noise non-stasioner, tetapi tidak dipakai karena constraint no-deep-learning. Energy VAD tetap pilihan saat ini; evaluasi noise dan tuning threshold lebih penting daripada mengganti VAD.
 
-1. merupakan deep neural network, sehingga bertentangan dengan constraint speech path project;
-2. memerlukan training pipeline, augmentasi, framework, dan validasi deployment yang berbeda;
-3. accuracy paper tidak dapat langsung dibandingkan dengan 76,62% pada project karena jumlah kelas, split, perlakuan `unknown`/`silence`, dan protokol evaluasi tidak sama;
-4. clip accuracy tinggi tidak otomatis menyelesaikan VAD, threshold, false activation, dan streaming latency di AmbatuCode.
+## 6. Posisi AmbatuCode terhadap SOTA dan Gap Terkini
 
-Jika constraint deep learning dicabut, BC-ResNet merupakan kandidat kuat untuk diteliti ulang menggunakan **split dan 27 kelas yang sama**, lalu dibandingkan secara adil terhadap SVM-RBF.
+Posisi yang akurat:
 
-### 4.2 MatchboxNet
+- **Sisi riset umum:** AmbatuCode tidak memakai SOTA neural KWS/ASR karena constraint project memilih pendekatan klasik.
+- **Sisi eksperimen internal:** SVM (RBF) full adalah model klasik terbaik untuk akurasi klip (81,55% test accuracy, 81,15% macro-F1). Random Forest + softmax threshold 0,26 adalah konfigurasi terbaik untuk action firing/WER threshold pada eksperimen ini.
+- **Sisi rekayasa sistem:** project sudah memiliki local inference Python, streaming WebSocket, energy VAD, feature-contract validation, perbandingan model, confidence calibration, threshold/rejection, ONNX Runtime, golden vectors, dan notebook reproducible. Ini adalah praktik rekayasa yang relevan walaupun bukan SOTA algoritmik.
+- **Sisi kesesuaian real-time:** sistem melakukan streaming audio dan inference selama percakapan berlangsung, tetapi mengeluarkan **satu hasil per segmen setelah VAD menutup segmen**. Sistem belum menghasilkan partial/intermediate transcription kata-per-kata saat pengguna masih berbicara. Ini adalah gap utama terhadap definisi real-time tugas yang menekankan partial transcription.
+- **Sisi produk:** aplikasi dapat menjalankan 5 model dari UI dan 8 aksi editor wired; namun belum ada partial transcription, recall aksi baru ~54%, dan artefak terbaru belum sepenuhnya cocok dengan runtime.
 
-MatchboxNet adalah arsitektur deep residual network dengan 1D time-channel separable convolution untuk speech command recognition. Model ini dirancang agar ringan, scalable, dan sesuai untuk perangkat dengan komputasi terbatas. Paper-nya juga membahas augmentasi noise untuk meningkatkan robustness.
+### Gap integrasi yang perlu diselesaikan
 
-MatchboxNet relevan sebagai referensi SOTA efisien, tetapi tidak dipakai karena alasan constraint deep learning dan kebutuhan infrastruktur training yang sama seperti BC-ResNet. Untuk project sekarang, menambahkan MatchboxNet akan memperluas pekerjaan tanpa menyelesaikan blocker utama, yaitu integrasi model yang sudah ada.
+Notebook terbaru mengekspor **Random Forest + softmax threshold 0,26** sebagai `model.onnx` dan memperbarui `labels.json` (`confidence_threshold: 0.26`, `score_scale: null`, `scores_are_probabilities: true`). Runtime saat ini masih:
 
-MatchboxNet baru layak dipertimbangkan apabila project diarahkan ulang ke neural KWS dan kebutuhan noise robustness menjadi prioritas.
-
-### 4.3 Whisper dan ASR general-purpose
-
-Whisper dilatih menggunakan 680.000 jam supervision multilingual dan multitask untuk robust speech recognition. Model ini relevan jika tujuan sistem adalah transkripsi bebas, multilingual ASR, atau voice typing.
-
-Whisper tidak dipakai karena:
-
-- output utama AmbatuCode adalah label perintah, bukan transkripsi kalimat;
-- Whisper merupakan deep learning, sehingga tidak memenuhi constraint project;
-- model dan compute-nya lebih besar daripada kebutuhan 27-class KWS;
-- transkripsi bebas masih membutuhkan langkah tambahan untuk intent/keyword mapping dan rejection;
-- penggunaan hosted Whisper API juga bertentangan dengan constraint no-cloud-speech-API;
-- untuk kontrol editor, false transcription dapat langsung menjadi aksi yang salah sehingga tetap memerlukan validasi confidence dan keselamatan aksi.
-
-Whisper baru masuk akal jika ruang lingkup diperluas menjadi dictation kode atau perintah bahasa alami. Untuk perintah kata tunggal, KWS khusus lebih langsung dan lebih efisien.
-
-## 5. Teknologi Deployment: ONNX Runtime
-
-ONNX bukan algoritma speech recognition dan bukan SOTA model, tetapi merupakan teknologi deployment yang relevan. SVM-RBF AmbatuCode sudah diekspor ke `model.onnx` dengan input 273 fitur dan scaler di dalam graph.
-
-Penggunaan ONNX Runtime dapat memberikan:
-
-- inferensi lokal tanpa cloud;
-- pemisahan antara scikit-learn sebagai lingkungan training dan Go sebagai runtime aplikasi;
-- format model yang portable;
-- integrasi melalui binding Go atau Python sidecar.
-
-Saat ini statusnya baru **siap dari sisi artefak**, belum dari sisi integrasi aplikasi. Decision rule juga harus mengikuti `labels.json`: label diambil dari argmax score output, sedangkan confidence dihitung menggunakan softmax score yang telah diskalakan. Membaca output ONNX tanpa mengikuti kontrak tersebut dapat menghasilkan keputusan yang salah.
-
-## 6. Posisi AmbatuCode terhadap SOTA
-
-Posisi yang paling akurat adalah:
-
-- **Dari sisi riset umum:** AmbatuCode tidak menggunakan SOTA neural KWS/ASR karena constraint project secara eksplisit memilih pendekatan klasik.
-- **Dari sisi eksperimen internal:** SVM-RBF merupakan model terbaik dari enam pendekatan yang dibandingkan.
-- **Dari sisi rekayasa sistem:** project sudah mengadopsi praktik yang relevan, yaitu local inference, streaming WebSocket, VAD, feature-contract validation, model baseline comparison, confidence threshold, rejection, dan ekspor ONNX.
-- **Dari sisi kesiapan produk:** model belum dapat disebut terintegrasi karena runtime masih memakai StubClassifier dan performa firing pada streaming evaluation masih rendah.
-
-Angka BC-ResNet sebesar 98,7% dan SVM AmbatuCode sebesar 76,62% tidak boleh digunakan untuk menyimpulkan selisih kualitas secara langsung. Perbandingan yang sah membutuhkan vocabulary, split, pre-processing, metode pembentukan `unknown`/`silence`, dan metrik evaluasi yang setara.
+1. menamai runner ONNX `SVM (RBF, ONNX)` dan membaca output #2 sebagai skor SVM;
+2. memanggil `float(label_config.get("score_scale", ...))`, yang dapat gagal ketika `score_scale` bernilai `null`;
+3. menandai SVM sebagai model `recommended` di fallback metadata frontend dan memakai threshold fallback 0,525;
+4. belum memasukkan `svm_full` ke katalog pilihan model;
+5. membaca metrik dari `ml/reports/model_comparison.csv`, padahal folder `ml/` sudah tidak ada; CSV kini berada di `backend-python/ml_models/`;
+6. mempertahankan command map lama yang memuat `confirm`, `cancel`, `toggle_focus_mode`, `toggle_task_chunking`, dan `toggle_chat_panel` yang belum wired di UI.
 
 ## 7. Rekomendasi
 
-Untuk final project saat ini, rekomendasi utamanya adalah **mempertahankan MFCC + SVM-RBF** karena sudah sesuai constraint dan memberikan hasil internal terbaik. Usaha berikutnya sebaiknya difokuskan pada:
-
-1. menyamakan kontrak fitur 273 dimensi;
-2. mengintegrasikan ONNX Runtime;
-3. menerapkan label dan confidence decision rule dengan benar;
-4. meningkatkan command recall serta menekan false trigger pada streaming;
-5. menguji robustness pada beberapa pembicara dan kondisi noise;
-6. menyediakan training script agar hasil dapat direproduksi.
-
-BC-ResNet atau MatchboxNet dapat dijadikan pengembangan lanjutan jika aturan no-deep-learning dihapus. Whisper hanya relevan jika tujuan project berubah dari keyword spotting menjadi transkripsi ucapan bebas. Dengan demikian, keputusan tidak memakai SOTA neural bukan karena teknologinya tidak relevan, tetapi karena tugas, constraint, dan prioritas integrasi project berbeda.
+1. **Selaraskan kontrak model dan runtime:** dukung `scores_are_probabilities` dan `score_scale: null` di `ModelRegistry`; buat runner ONNX generik untuk Random Forest; arahkan pembacaan metrik ke `backend-python/ml_models/model_comparison.csv`; tambahkan `svm_full` ke katalog.
+2. **Perbarui metadata UI:** sesuaikan model recommended, threshold, dan fallback dengan hasil notebook terbaru.
+3. **Tutup gap real-time:** tambahkan partial/intermediate transcription atau kandidat sementara selama segmen berlangsung, atau perluas ruang lingkup ke ASR kata beruntun jika definisi tugas menuntut partial transcript.
+4. **Tingkatkan operating point:** tuning threshold/VAD pada data mikrofon nyata; pertimbangkan kalibrasi logistic untuk SVM/RF; evaluasi false trigger dan missed command di luar Speech Commands.
+5. **Wire atau bersihkan aksi editor:** hilangkan aksi yang tidak dipakai atau implementasikan handler-nya.
+6. **Perluas evaluasi:** variasi speaker, aksen, kecepatan bicara, mikrofon, jarak, dan noise non-stasioner; user testing minimal 5 target user.
+7. **Deep KWS sebagai pengembangan lanjutan:** BC-ResNet atau MatchboxNet hanya jika constraint no-deep-learning dicabut, dan harus dibandingkan pada split 27 kelas yang sama.
+8. **Reprodusibilitas:** sediakan skrip training standalone di luar notebook dan dokumentasikan unduhan dataset.
 
 ## 8. Referensi
 
-1. Warden, P. (2018). *Speech Commands: A Dataset for Limited-Vocabulary Speech Recognition*. [arXiv:1804.03209](https://arxiv.org/abs/1804.03209).
-2. Kim, B., Chang, S., Lee, J., & Sung, D. (2021). *Broadcasted Residual Learning for Efficient Keyword Spotting*. INTERSPEECH 2021. [arXiv:2106.04140](https://arxiv.org/abs/2106.04140).
-3. Majumdar, S., & Ginsburg, B. (2020). *MatchboxNet: 1D Time-Channel Separable Convolutional Neural Network Architecture for Speech Commands Recognition*. INTERSPEECH 2020. [arXiv:2004.08531](https://arxiv.org/abs/2004.08531).
-4. Radford, A., et al. (2022). *Robust Speech Recognition via Large-Scale Weak Supervision* (Whisper). [arXiv:2212.04356](https://arxiv.org/abs/2212.04356).
-5. ONNX Runtime. *Cross-platform machine-learning model accelerator*. [Dokumentasi resmi](https://onnxruntime.ai/docs/).
-6. Dokumentasi internal: `ml/README.md`, `ml/model/feature_config.json`, `ml/model/labels.json`, dan seluruh laporan pada `ml/reports/`.
+1. Warden, P. (2018). *Speech Commands: A Dataset for Limited-Vocabulary Speech Recognition*. arXiv:1804.03209.
+2. Kim, B., Chang, S., Lee, J., & Sung, D. (2021). *Broadcasted Residual Learning for Efficient Keyword Spotting*. INTERSPEECH 2021. arXiv:2106.04140.
+3. Majumdar, S., & Ginsburg, B. (2020). *MatchboxNet: 1D Time-Channel Separable Convolutional Neural Network Architecture for Speech Commands Recognition*. INTERSPEECH 2020. arXiv:2004.08531.
+4. Radford, A., et al. (2022). *Robust Speech Recognition via Large-Scale Weak Supervision* (Whisper). arXiv:2212.04356.
+5. Davis, S., & Mermelstein, P. (1980). *Comparison of Parametric Representations for Monosyllabic Word Recognition in Continuously Spoken Sentences*. IEEE Transactions on Acoustics, Speech, and Signal Processing.
+6. ONNX Runtime. *Cross-platform machine-learning model accelerator*. https://onnxruntime.ai/docs/
+7. Dokumentasi internal: `backend-python/ml_models/speechrecognition-finalproject.ipynb`, `backend-python/ml_models/feature_config.json`, `backend-python/ml_models/labels.json`, `backend-python/ml_models/model_comparison.csv`, `backend-python/ml_models/calibration_all_models.csv`, `backend-python/ml_models/wer_clip.csv`, `backend-python/ml_models/wer_stream.csv`, `docs/LAPORAN_FINAL.md`.

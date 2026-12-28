@@ -14,7 +14,6 @@ from services.command_mapper import (
     COMMAND_MAP_ENV_VAR,
     DEFAULT_COMMAND_MAP_PATH,
     DEFAULT_CONFIDENCE_THRESHOLD,
-    THRESHOLD_ENV_VAR,
     CommandMapper,
 )
 
@@ -66,7 +65,7 @@ CONFIDENT = 0.99
 @pytest.fixture(autouse=True)
 def _clean_environment(monkeypatch):
     """Keep a developer's shell from leaking overrides into the tests."""
-    monkeypatch.delenv(THRESHOLD_ENV_VAR, raising=False)
+    monkeypatch.delenv("AMBATUCODE_CONFIDENCE_THRESHOLD", raising=False)
     monkeypatch.delenv(COMMAND_MAP_ENV_VAR, raising=False)
 
 
@@ -241,30 +240,14 @@ def test_threshold_can_come_from_the_json_file(tmp_path):
     assert from_file.map("go", 0.55).action is None
 
 
-def test_threshold_environment_variable_overrides_the_file(monkeypatch):
-    monkeypatch.setenv(THRESHOLD_ENV_VAR, "0.9")
-
-    assert CommandMapper.from_file().confidence_threshold == 0.9
-
-
-def test_constructor_argument_beats_the_environment_variable(monkeypatch):
-    monkeypatch.setenv(THRESHOLD_ENV_VAR, "0.9")
-
-    assert CommandMapper.from_file(confidence_threshold=0.3).confidence_threshold == 0.3
-
-
-def test_blank_environment_variable_is_ignored(monkeypatch):
-    monkeypatch.setenv(THRESHOLD_ENV_VAR, "   ")
+def test_threshold_environment_variable_is_ignored(monkeypatch):
+    """AMBATUCODE_CONFIDENCE_THRESHOLD was removed; it must have no effect."""
+    monkeypatch.setenv("AMBATUCODE_CONFIDENCE_THRESHOLD", "0.9")
 
     assert CommandMapper.from_file().confidence_threshold == 0.75
-
-
-@pytest.mark.parametrize("raw", ["abc", "1.5", "-0.2"])
-def test_bad_environment_threshold_is_reported_not_ignored(monkeypatch, raw):
-    monkeypatch.setenv(THRESHOLD_ENV_VAR, raw)
-
-    with pytest.raises(ValueError):
-        CommandMapper.from_file()
+    assert (
+        CommandMapper.from_file(confidence_threshold=0.3).confidence_threshold == 0.3
+    )
 
 
 @pytest.mark.parametrize("value", [-0.01, 1.01, 5])

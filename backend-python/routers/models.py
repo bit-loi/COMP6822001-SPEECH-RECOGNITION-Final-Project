@@ -77,7 +77,9 @@ async def list_models() -> Dict[str, Any]:
     registry = get_registry()
     return {
         "models": registry.catalog(),
-        "default_model": "svm",
+        # The deployed model: model.onnx (Random Forest) is the training
+        # notebook's selected model and matches ml_models/labels.json.
+        "default_model": "random_forest",
         "labels": list(registry.labels),
         "feature_dim": 273,
         "sample_rate": 16000,

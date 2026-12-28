@@ -1,0 +1,71 @@
+[
+  {
+    "file": "backward/03401e93_nohash_0.wav",
+    "true_label": "backward",
+    "output": {
+      "label": "yes",
+      "confidence": 0.2184,
+      "top_k": [
+        {
+          "label": "yes",
+          "confidence": 0.2184
+        },
+        {
+          "label": "left",
+          "confidence": 0.1478
+        },
+        {
+          "label": "six",
+          "confidence": 0.091
+        }
+      ],
+      "inference_ms": 7.157
+    }
+  },
+  {
+    "file": "backward/03401e93_nohash_1.wav",
+    "true_label": "backward",
+    "output": {
+      "label": "left",
+      "confidence": 0.1441,
+      "top_k": [
+        {
+          "label": "left",
+          "confidence": 0.1441
+        },
+        {
+          "label": "six",
+          "confidence": 0.0792
+        },
+        {
+          "label": "yes",
+          "confidence": 0.0782
+        }
+      ],
+      "inference_ms": 6.33
+    }
+  },
+  {
+    "file": "backward/0c540988_nohash_0.wav",
+    "true_label": "backward",
+    "output": {
+      "label": "no",
+      "confidence": 0.2734,
+      "top_k": [
+        {
+          "label": "no",
+          "confidence": 0.2734
+        },
+        {
+          "label": "unknown",
+          "confidence": 0.0754
+        },
+        {
+          "label": "left",
+          "confidence": 0.0753
+        }
+      ],
+      "inference_ms": 6.277
+    }
+  }
+]
