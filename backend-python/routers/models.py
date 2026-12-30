@@ -30,7 +30,7 @@ from fastapi import APIRouter, HTTPException, Query, Request, WebSocket, WebSock
 
 from services.audio_stream import LiveRecognizer
 from services.features import decode_pcm16, load_wav_bytes, warm_up
-from services.model_registry import get_registry
+from services.model_registry import DEFAULT_MODEL_ID, get_registry
 
 logger = logging.getLogger(__name__)
 
@@ -48,6 +48,21 @@ def _ensure_warm() -> None:
             return
         warm_up()
         _warmed = True
+
+
+def warm_default_model(model_id: str = DEFAULT_MODEL_ID) -> None:
+    """Warm the feature extractor and the default runner ahead of first use.
+
+    The first WebSocket connection used to pay the ~15 s librosa/numba
+    compilation before it could announce ``ready``, which held the browser's
+    mic in its "Connecting" state.  main.py calls this from a daemon thread at
+    process start so that wait happens while the server is booting instead.
+    It is thread-safe: ``_ensure_warm`` and ``get_runner`` take their own
+    locks, and a connection that arrives mid-warm just blocks on the same lock
+    as before.
+    """
+    _ensure_warm()
+    get_registry().get_runner(model_id)
 
 
 def _looks_like_wav(data: bytes) -> bool:

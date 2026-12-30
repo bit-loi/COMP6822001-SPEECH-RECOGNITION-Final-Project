@@ -404,9 +404,16 @@ func TestGoAndPythonShareTheTrainedThreshold(t *testing.T) {
 	if catalog.FeatureDim != 273 {
 		t.Errorf("feature_dim = %d, want 273", catalog.FeatureDim)
 	}
+	// Thresholds are calibrated per model (calibration_all_models.csv), so only
+	// the recommended/default model must match labels.json exactly. Every model
+	// still has to expose a usable operating point.
 	for _, model := range catalog.Models {
-		if model.Threshold != trainedThreshold {
-			t.Errorf("model %s threshold = %v, want %v",
+		if model.Threshold <= 0 || model.Threshold >= 1 {
+			t.Errorf("model %s threshold = %v, want a value in (0, 1)",
+				model.ID, model.Threshold)
+		}
+		if model.Recommended && model.Threshold != trainedThreshold {
+			t.Errorf("model %s (recommended) threshold = %v, want %v",
 				model.ID, model.Threshold, trainedThreshold)
 		}
 		if model.Available && model.FeatureDim != 273 {

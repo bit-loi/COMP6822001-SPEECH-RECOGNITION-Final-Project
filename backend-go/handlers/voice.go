@@ -21,11 +21,14 @@ import (
 //	{"type":"result","label":"go","confidence":0.93,
 //	 "top_k":[{"label":"go","confidence":0.93}],"inference_ms":0.5,
 //	 "reason":"mapped","action":{"action":"execute_active_file","params":{}}}
+//	{"type":"no_speech","message":"..."}
 //	{"type":"error","message":"..."}
 //
 // The only text message the client may send is {"type":"flush"}, which
 // classifies an utterance still in progress (e.g. the user released the
-// push-to-talk button).
+// push-to-talk button).  Flush always produces a reply: when the VAD has no
+// active utterance the answer is no_speech, exactly like the Python socket,
+// because the browser leaves its UI in "processing" until something comes back.
 func VoiceSocket(classifier voice.Classifier, mapper *voice.CommandMapper) func(*websocket.Conn) {
 	return func(c *websocket.Conn) {
 		defer c.Close()
@@ -65,7 +68,16 @@ func VoiceSocket(classifier voice.Classifier, mapper *voice.CommandMapper) func(
 					writeJSON(c, errorMessage{Type: "error", Message: "unknown control message: " + control.Type})
 					continue
 				}
-				writeEvents(c, streamer.Flush())
+				events := streamer.Flush()
+				if len(events) == 0 {
+					// Nothing to finish (the utterance already ended on its
+					// own, or no audio arrived yet).  The client is waiting
+					// for a reply to clear its "Recognizing..." state, so
+					// answer the same way the Python recognizer does.
+					writeJSON(c, noSpeechMessage{Type: "no_speech", Message: noSpeechText})
+					continue
+				}
+				writeEvents(c, events)
 			}
 		}
 	}
@@ -95,6 +107,15 @@ type resultMessage struct {
 }
 
 type errorMessage struct {
+	Type    string `json:"type"`
+	Message string `json:"message"`
+}
+
+// noSpeechText mirrors backend-python/services/audio_stream.py so both engines
+// word the flush fallback identically.
+const noSpeechText = "No speech detected. Try again and say one command."
+
+type noSpeechMessage struct {
 	Type    string `json:"type"`
 	Message string `json:"message"`
 }

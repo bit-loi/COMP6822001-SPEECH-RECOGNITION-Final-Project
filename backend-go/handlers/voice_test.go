@@ -183,6 +183,28 @@ func TestVoiceSocketFlushControlMessage(t *testing.T) {
 	}
 }
 
+// The browser clears its "Recognizing..." state only when a message comes back
+// from a flush.  With an idle VAD there is no utterance to finish, so the socket
+// must still answer with no_speech instead of staying silent (the Python socket
+// already does this; without it the UI hangs until its 15 s timeout).
+func TestVoiceSocketFlushWithoutUtteranceRepliesNoSpeech(t *testing.T) {
+	_, url := newVoiceTestApp(t)
+	conn := dialVoiceSocket(t, url)
+	readJSON(t, conn) // ready
+
+	if err := conn.WriteMessage(clientws.TextMessage, []byte(`{"type":"flush"}`)); err != nil {
+		t.Fatal(err)
+	}
+
+	message := readJSON(t, conn)
+	if message["type"] != "no_speech" {
+		t.Fatalf("flush with an idle VAD = %v, want no_speech", message)
+	}
+	if message["message"] == "" {
+		t.Fatalf("no_speech message is empty: %v", message)
+	}
+}
+
 func TestVoiceSocketRejectsUnknownControlMessage(t *testing.T) {
 	_, url := newVoiceTestApp(t)
 	conn := dialVoiceSocket(t, url)

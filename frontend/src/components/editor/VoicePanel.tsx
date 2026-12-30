@@ -176,7 +176,9 @@ export const VoicePanel: React.FC<VoicePanelProps> = ({ onAction }) => {
   const sinkRef = useRef<GainNode | null>(null);
   const recordingRef = useRef(false);
   const onActionRef = useRef(onAction);
-  const catalogInitializedRef = useRef(false);
+  // Set once the user picks a model themselves; until then the catalog may
+  // auto-select the recommended one on every (re)load.
+  const modelTouchedRef = useRef(false);
   const processingTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const clearProcessingTimer = useCallback(() => {
@@ -218,15 +220,17 @@ export const VoicePanel: React.FC<VoicePanelProps> = ({ onAction }) => {
       const catalog = await fetchVoiceModels();
       setModels(catalog);
       setCatalogState('online');
-      if (!catalogInitializedRef.current) {
-        catalogInitializedRef.current = true;
+      // Auto-pick the recommended model until the user chooses one themselves.
+      // A failed first fetch must not lock the panel onto the Go stub, or the
+      // Retry button would never move it onto a trained model and spoken
+      // commands would keep hitting the placeholder classifier.
+      if (!modelTouchedRef.current) {
         const recommended =
           catalog.find((model) => model.recommended && model.available) ??
           catalog.find((model) => model.available);
         if (recommended) setSelectedModelId(recommended.id);
       }
     } catch {
-      catalogInitializedRef.current = true;
       setCatalogState('offline');
     }
   }, []);
@@ -344,6 +348,10 @@ export const VoicePanel: React.FC<VoicePanelProps> = ({ onAction }) => {
       if (reconnectTimer) clearTimeout(reconnectTimer);
       clearProcessingTimer();
       releaseAudio();
+      // The old connection is gone, so any in-flight capture is too. Without
+      // this the panel could stay on "Recognizing…" forever after a model
+      // switch: the timer is cleared but the state never changes again.
+      setCaptureState('idle');
       socketRef.current?.close();
       socketRef.current = null;
     };
@@ -578,7 +586,10 @@ export const VoicePanel: React.FC<VoicePanelProps> = ({ onAction }) => {
           <select
             id="voice-model-select"
             value={selectedModelId}
-            onChange={(event) => setSelectedModelId(event.target.value)}
+            onChange={(event) => {
+              modelTouchedRef.current = true;
+              setSelectedModelId(event.target.value);
+            }}
             className="w-full rounded-md border border-gray-200 dark:border-zinc-700 bg-gray-50 dark:bg-zinc-900 px-2.5 py-2 text-xs text-gray-800 dark:text-gray-100 outline-none focus:border-purple-500"
           >
             <optgroup label="Trained classical models">
